@@ -26,6 +26,29 @@ import {
 
 *(Adjust relative path depending on file depth inside `frontend/src/`, e.g. `../../../voice/index.js` from `frontend/src/components/Assistant.jsx`, or configure a Vite `@voice` alias in `frontend/vite.config.js` pointing to `../voice`.)*
 
+> **Important Vite Sibling-Folder Configuration (`frontend/vite.config.js`):**  
+> Because `voice/` lives outside the `frontend/` Vite project root, Vite's dev server blocks serving files outside the root by default (`403 Restricted`). M2 must allow the parent/sibling `voice/` directory in `frontend/vite.config.js` (without modifying any files inside `voice/`):
+>
+> ```js
+> import { defineConfig } from 'vite';
+> import react from '@vitejs/plugin-react';
+> import path from 'node:path';
+>
+> export default defineConfig({
+>   plugins: [react()],
+>   resolve: {
+>     alias: {
+>       '@voice': path.resolve(__dirname, '../voice'),
+>     },
+>   },
+>   server: {
+>     fs: {
+>       allow: ['..'],
+>     },
+>   },
+> });
+> ```
+
 ---
 
 ## 2. Public Function Signatures & Return Types
@@ -141,6 +164,16 @@ export function VoiceAssistantPanel({ onSubmitQuestion, latestReply }) {
     }
   }
 
+  function handleLanguageChange(nextLanguage) {
+    // Stop any active recognition or playback when switching languages.
+    stopListening();
+    stopSpeaking();
+    setIsListening(false);
+    setIsSpeaking(false);
+    setInterimText('');
+    setLanguage(nextLanguage);
+  }
+
   function handleSubmit(e) {
     e.preventDefault();
     const trimmed = questionText.trim();
@@ -153,7 +186,7 @@ export function VoiceAssistantPanel({ onSubmitQuestion, latestReply }) {
 
   return (
     <div>
-      <select value={language} onChange={(e) => setLanguage(e.target.value)}>
+      <select value={language} onChange={(e) => handleLanguageChange(e.target.value)}>
         <option value="en-IN">English (en-IN)</option>
         <option value="te-IN">తెలుగు (te-IN)</option>
         <option value="hi-IN">हिन्दी (hi-IN)</option>
@@ -203,4 +236,4 @@ export function VoiceAssistantPanel({ onSubmitQuestion, latestReply }) {
 2. **Empty speech (`EMPTY_TRANSCRIPT`):** Do not overwrite whatever the user already typed in `<textarea>`.
 3. **Clarification flows (`decision === "clarify"`):** When the user selects a town (e.g., Medchal vs. Warangal), follow `ARCHITECTURE.md` by expanding the submitted query without losing the original question.
 4. **Missing regional TTS voice (`VOICE_UNAVAILABLE`):** `speak()` returns `false`; keep the answer card, evidence badges, and draft preview fully visible.
-5. **Cleanup on unmount / language switch:** Call `stopListening()` and `stopSpeaking()` when the assistant component unmounts or the user navigates away.
+5. **Cleanup on unmount / language switch:** Call `stopListening()` and `stopSpeaking()` both when the assistant component unmounts (or the user navigates away) and inside the language selector `onChange` handler so stale recognition or playback in the previous language is stopped cleanly.

@@ -174,6 +174,7 @@ export class BrowserSpeechToText {
    * @param {(error: VoiceError) => void} [options.onError]
    * @param {boolean} [options.interimResults]
    * @param {boolean} [options.continuous]
+   * @param {number} [options.stopTimeoutMs]
    * @param {AbortSignal} [options.signal]
    * @returns {Promise<string>}
    */
@@ -216,49 +217,28 @@ export class BrowserSpeechToText {
       throw error;
     }
 
-    options.onStateChange?.('requesting-permission');
-    const permissionState = await getMicrophonePermissionState(this.env);
-    if (permissionState === 'denied') {
-      const error = new VoiceError(
-        VOICE_ERROR_CODES.PERMISSION_DENIED,
-        'Microphone permission is denied. Please enable it in browser settings or type your question.',
-        { languageTag, nativeError: 'permission-denied' }
-      );
-      options.onStateChange?.('error');
-      options.onError?.(error);
-      throw error;
-    }
+    const stopTimeoutMs =
+      typeof options.stopTimeoutMs === 'number' && options.stopTimeoutMs >= 0
+        ? options.stopTimeoutMs
+        : 800;
 
     return new Promise((resolve, reject) => {
-      let recognition;
-      try {
-        recognition = new RecognitionCtor();
-      } catch (cause) {
-        const error = new VoiceError(
-          VOICE_ERROR_CODES.UNSUPPORTED_BROWSER,
-          'Unable to initialize browser speech recognition. Please type your question.',
-          { languageTag, cause }
-        );
-        options.onStateChange?.('error');
-        options.onError?.(error);
-        reject(error);
-        return;
-      }
-
-      recognition.lang = languageTag;
-      recognition.interimResults = options.interimResults ?? true;
-      recognition.continuous = options.continuous ?? false;
-      recognition.maxAlternatives = 1;
-
       const session = {
-        recognition,
+        recognition: null,
+        languageTag,
         finalTranscript: '',
         latestInterimTranscript: '',
         stopRequested: false,
         cancelRequested: false,
         settled: false,
+        stopTimerId: null,
+        stopTimeoutMs,
         cleanup: () => {},
+        finish: null,
+        settleStopFallback: null,
       };
+
+      // Lock immediately before any async permission check to prevent concurrent listen() calls.
       this.activeSession = session;
 
       const finish = (err, transcript) => {
@@ -266,6 +246,10 @@ export class BrowserSpeechToText {
           return;
         }
         session.settled = true;
+        if (session.stopTimerId !== null) {
+          clearTimeout(session.stopTimerId);
+          session.stopTimerId = null;
+        }
         session.cleanup();
         if (this.activeSession === session) {
           this.activeSession = null;
@@ -282,6 +266,35 @@ export class BrowserSpeechToText {
         resolve(transcript);
       };
 
+      const settleStopFallback = () => {
+        if (session.settled) {
+          return;
+        }
+        if (session.cancelRequested) {
+          finish(
+            new VoiceError(VOICE_ERROR_CODES.CANCELLED, 'Speech recognition was cancelled.', { languageTag }),
+            ''
+          );
+          return;
+        }
+        const captured = (session.finalTranscript || session.latestInterimTranscript).trim();
+        if (captured) {
+          finish(null, captured);
+          return;
+        }
+        finish(
+          new VoiceError(
+            VOICE_ERROR_CODES.EMPTY_TRANSCRIPT,
+            'No speech was detected. Please try speaking again or type your question.',
+            { languageTag }
+          ),
+          ''
+        );
+      };
+
+      session.finish = finish;
+      session.settleStopFallback = settleStopFallback;
+
       const onAbortSignal = () => {
         this.cancel();
       };
@@ -294,102 +307,161 @@ export class BrowserSpeechToText {
         if (options.signal) {
           options.signal.removeEventListener('abort', onAbortSignal);
         }
-        recognition.onstart = null;
-        recognition.onresult = null;
-        recognition.onerror = null;
-        recognition.onend = null;
-      };
-
-      recognition.onstart = () => {
-        if (!session.settled) {
-          options.onStateChange?.('listening');
+        if (session.recognition) {
+          session.recognition.onstart = null;
+          session.recognition.onresult = null;
+          session.recognition.onerror = null;
+          session.recognition.onend = null;
         }
       };
 
-      recognition.onresult = (event) => {
-        if (session.settled) {
-          return;
-        }
-        const { finalTranscript, interimTranscript, combinedTranscript } = extractTranscriptFromResults(
-          event?.results
-        );
-        const previousFinal = session.finalTranscript;
-        session.finalTranscript = finalTranscript;
-        session.latestInterimTranscript = interimTranscript;
+      options.onStateChange?.('requesting-permission');
 
-        if (interimTranscript || combinedTranscript) {
-          options.onInterimResult?.(interimTranscript, combinedTranscript);
-        }
-        if (finalTranscript && finalTranscript !== previousFinal) {
-          options.onFinalResult?.(finalTranscript);
-        }
-      };
-
-      recognition.onerror = (event) => {
-        if (session.settled) {
-          return;
-        }
-        const nativeError = event?.error || 'unknown';
-        // If user clicked Stop and browser fires 'aborted' before onend, let onend resolve captured speech if any.
-        if (nativeError === 'aborted' && session.stopRequested && !session.cancelRequested) {
-          const captured = (session.finalTranscript || session.latestInterimTranscript).trim();
-          if (captured) {
-            finish(null, captured);
+      Promise.resolve()
+        .then(() => getMicrophonePermissionState(this.env))
+        .then((permissionState) => {
+          if (session.settled) {
             return;
           }
-        }
-        const voiceError = mapRecognitionError(nativeError, languageTag);
-        finish(voiceError, '');
-      };
+          if (session.cancelRequested || session.stopRequested) {
+            settleStopFallback();
+            return;
+          }
+          if (permissionState === 'denied') {
+            finish(
+              new VoiceError(
+                VOICE_ERROR_CODES.PERMISSION_DENIED,
+                'Microphone permission is denied. Please enable it in browser settings or type your question.',
+                { languageTag, nativeError: 'permission-denied' }
+              ),
+              ''
+            );
+            return;
+          }
 
-      recognition.onend = () => {
-        if (session.settled) {
-          return;
-        }
-        if (session.cancelRequested) {
-          finish(
-            new VoiceError(VOICE_ERROR_CODES.CANCELLED, 'Speech recognition was cancelled.', { languageTag }),
-            ''
-          );
-          return;
-        }
-        const transcript = (
-          session.finalTranscript ||
-          (session.stopRequested ? session.latestInterimTranscript : '')
-        ).trim();
+          let recognition;
+          try {
+            recognition = new RecognitionCtor();
+          } catch (cause) {
+            finish(
+              new VoiceError(
+                VOICE_ERROR_CODES.UNSUPPORTED_BROWSER,
+                'Unable to initialize browser speech recognition. Please type your question.',
+                { languageTag, cause }
+              ),
+              ''
+            );
+            return;
+          }
 
-        if (!transcript) {
+          session.recognition = recognition;
+          recognition.lang = languageTag;
+          recognition.interimResults = options.interimResults ?? true;
+          recognition.continuous = options.continuous ?? false;
+          recognition.maxAlternatives = 1;
+
+          recognition.onstart = () => {
+            if (!session.settled) {
+              options.onStateChange?.('listening');
+            }
+          };
+
+          recognition.onresult = (event) => {
+            if (session.settled) {
+              return;
+            }
+            const { finalTranscript, interimTranscript, combinedTranscript } = extractTranscriptFromResults(
+              event?.results
+            );
+            const previousFinal = session.finalTranscript;
+            session.finalTranscript = finalTranscript;
+            session.latestInterimTranscript = interimTranscript;
+
+            if (interimTranscript || combinedTranscript) {
+              options.onInterimResult?.(interimTranscript, combinedTranscript);
+            }
+            if (finalTranscript && finalTranscript !== previousFinal) {
+              options.onFinalResult?.(finalTranscript);
+            }
+          };
+
+          recognition.onerror = (event) => {
+            if (session.settled) {
+              return;
+            }
+            const nativeError = event?.error || 'unknown';
+            // If user clicked Stop and browser fires 'aborted' before onend, resolve captured speech if any.
+            if (nativeError === 'aborted' && session.stopRequested && !session.cancelRequested) {
+              const captured = (session.finalTranscript || session.latestInterimTranscript).trim();
+              if (captured) {
+                finish(null, captured);
+                return;
+              }
+            }
+            const voiceError = mapRecognitionError(nativeError, languageTag);
+            finish(voiceError, '');
+          };
+
+          recognition.onend = () => {
+            if (session.settled) {
+              return;
+            }
+            if (session.cancelRequested) {
+              finish(
+                new VoiceError(VOICE_ERROR_CODES.CANCELLED, 'Speech recognition was cancelled.', { languageTag }),
+                ''
+              );
+              return;
+            }
+            const transcript = (
+              session.finalTranscript ||
+              (session.stopRequested ? session.latestInterimTranscript : '')
+            ).trim();
+
+            if (!transcript) {
+              finish(
+                new VoiceError(
+                  VOICE_ERROR_CODES.EMPTY_TRANSCRIPT,
+                  'No speech was detected. Please try speaking again or type your question.',
+                  { languageTag }
+                ),
+                ''
+              );
+              return;
+            }
+
+            finish(null, transcript);
+          };
+
+          try {
+            recognition.start();
+          } catch (cause) {
+            finish(
+              new VoiceError(
+                VOICE_ERROR_CODES.RECOGNITION_ERROR,
+                'Could not start microphone recognition. Please type your question instead.',
+                { languageTag, cause }
+              ),
+              ''
+            );
+          }
+        })
+        .catch((cause) => {
           finish(
             new VoiceError(
-              VOICE_ERROR_CODES.EMPTY_TRANSCRIPT,
-              'No speech was detected. Please try speaking again or type your question.',
-              { languageTag }
+              VOICE_ERROR_CODES.RECOGNITION_ERROR,
+              'Could not initialize speech recognition. Please type your question instead.',
+              { languageTag, cause }
             ),
             ''
           );
-          return;
-        }
-
-        finish(null, transcript);
-      };
-
-      try {
-        recognition.start();
-      } catch (cause) {
-        finish(
-          new VoiceError(
-            VOICE_ERROR_CODES.RECOGNITION_ERROR,
-            'Could not start microphone recognition. Please type your question instead.',
-            { languageTag, cause }
-          ),
-          ''
-        );
-      }
+        });
     });
   }
 
   /**
    * Stop active listening and flush recognized speech if available.
+   * Reliably settles the promise even if recognition.stop() throws or onend never fires.
    *
    * @returns {boolean} True if an active session was stopped.
    */
@@ -399,16 +471,31 @@ export class BrowserSpeechToText {
       return false;
     }
     session.stopRequested = true;
+
+    if (!session.recognition) {
+      session.settleStopFallback?.();
+      return true;
+    }
+
     try {
       session.recognition.stop();
     } catch {
-      // Ignore invalid state if recognition already stopped natively.
+      session.settleStopFallback?.();
+      return true;
+    }
+
+    if (!session.settled && session.stopTimerId === null) {
+      session.stopTimerId = setTimeout(() => {
+        session.stopTimerId = null;
+        session.settleStopFallback?.();
+      }, session.stopTimeoutMs);
     }
     return true;
   }
 
   /**
    * Cancel active listening and discard pending speech.
+   * Reliably settles the promise even if recognition.abort() throws or onend never fires.
    *
    * @returns {boolean} True if an active session was cancelled.
    */
@@ -418,10 +505,24 @@ export class BrowserSpeechToText {
       return false;
     }
     session.cancelRequested = true;
+
+    if (!session.recognition) {
+      session.settleStopFallback?.();
+      return true;
+    }
+
     try {
       session.recognition.abort();
     } catch {
-      // Ignore invalid state if recognition already ended natively.
+      session.settleStopFallback?.();
+      return true;
+    }
+
+    if (!session.settled && session.stopTimerId === null) {
+      session.stopTimerId = setTimeout(() => {
+        session.stopTimerId = null;
+        session.settleStopFallback?.();
+      }, session.stopTimeoutMs);
     }
     return true;
   }

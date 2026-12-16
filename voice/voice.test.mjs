@@ -486,3 +486,137 @@ test('getVoiceCapabilities reports per-language STT and TTS availability', async
   assert.equal(caps.languages.te.ttsVoiceAvailable, false);
   assert.equal(caps.languages.ta.ttsVoiceAvailable, false);
 });
+
+test('STT prevents concurrent listen() calls even during pending permission query and releases lock afterwards', async () => {
+  let resolvePermission;
+  const permissionPromise = new Promise((resolve) => {
+    resolvePermission = resolve;
+  });
+
+  const { MockSpeechRecognition, instances } = createMockSpeechRecognitionFactory({
+    onStart(rec) {
+      rec.onstart?.();
+      rec.onresult?.({
+        results: [{ isFinal: true, 0: { transcript: 'Ravi Kumar Medchal' } }],
+      });
+      rec.onend?.();
+    },
+  });
+
+  const stt = new BrowserSpeechToText({
+    SpeechRecognition: MockSpeechRecognition,
+    navigator: {
+      permissions: {
+        query: () => permissionPromise,
+      },
+    },
+  });
+
+  const firstCall = stt.listen('en');
+  // Second synchronous call before permission query resolves must be rejected immediately.
+  await assert.rejects(
+    () => stt.listen('hi'),
+    (err) => err instanceof VoiceError && err.code === VOICE_ERROR_CODES.RECOGNITION_IN_PROGRESS
+  );
+
+  resolvePermission({ state: 'granted' });
+  const firstTranscript = await firstCall;
+  assert.equal(firstTranscript, 'Ravi Kumar Medchal');
+  assert.equal(instances.length, 1);
+  assert.equal(stt.isListening(), false);
+
+  // Lock must be released so a subsequent call succeeds.
+  const secondTranscript = await stt.listen('en');
+  assert.equal(secondTranscript, 'Ravi Kumar Medchal');
+  assert.equal(instances.length, 2);
+});
+
+test('STT stop() and AbortSignal settle cleanly during pending permission check without starting recognition', async () => {
+  let resolvePermission;
+  const permissionPromise = new Promise((resolve) => {
+    resolvePermission = resolve;
+  });
+
+  const { MockSpeechRecognition, instances } = createMockSpeechRecognitionFactory({});
+  const stt = new BrowserSpeechToText({
+    SpeechRecognition: MockSpeechRecognition,
+    navigator: {
+      permissions: {
+        query: () => permissionPromise,
+      },
+    },
+  });
+
+  const pendingStop = stt.listen('te');
+  assert.equal(stt.stop(), true);
+  await assert.rejects(
+    () => pendingStop,
+    (err) => err instanceof VoiceError && err.code === VOICE_ERROR_CODES.EMPTY_TRANSCRIPT
+  );
+  resolvePermission({ state: 'granted' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(instances.length, 0);
+  assert.equal(stt.isListening(), false);
+
+  const controller = new AbortController();
+  const pendingAbort = stt.listen('ta', { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(
+    () => pendingAbort,
+    (err) => err instanceof VoiceError && err.code === VOICE_ERROR_CODES.CANCELLED
+  );
+  assert.equal(instances.length, 0);
+  assert.equal(stt.isListening(), false);
+});
+
+test('STT stop() settles reliably when recognition.stop() throws and preserves captured transcript', async () => {
+  const { MockSpeechRecognition } = createMockSpeechRecognitionFactory({
+    onStart(rec) {
+      rec.onstart?.();
+      rec.onresult?.({
+        results: [{ isFinal: false, 0: { transcript: 'Fatima Medchal policy' } }],
+      });
+    },
+    onStop() {
+      throw new Error('InvalidStateError');
+    },
+  });
+
+  const stt = new BrowserSpeechToText({ SpeechRecognition: MockSpeechRecognition });
+  const listenPromise = stt.listen('en');
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.equal(stt.stop(), true);
+  const transcript = await listenPromise;
+  assert.equal(transcript, 'Fatima Medchal policy');
+  assert.equal(stt.isListening(), false);
+});
+
+test('STT stop() fallback timeout settles cleanly when browser never fires onend', async () => {
+  let capturedRec = null;
+  const { MockSpeechRecognition } = createMockSpeechRecognitionFactory({
+    onStart(rec) {
+      capturedRec = rec;
+      rec.onstart?.();
+      rec.onresult?.({
+        results: [{ isFinal: false, 0: { transcript: 'రవి కుమార్ SIP' } }],
+      });
+    },
+    onStop() {
+      // Simulate browser bug where onend never fires
+    },
+  });
+
+  const stt = new BrowserSpeechToText({ SpeechRecognition: MockSpeechRecognition });
+  const listenPromise = stt.listen('te', { stopTimeoutMs: 25 });
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.equal(stt.stop(), true);
+  const transcript = await listenPromise;
+  assert.equal(transcript, 'రవి కుమార్ SIP');
+  assert.equal(stt.isListening(), false);
+
+  // Late onend after fallback settlement must be a safe no-op.
+  capturedRec?.onend?.();
+  assert.equal(stt.isListening(), false);
+});
