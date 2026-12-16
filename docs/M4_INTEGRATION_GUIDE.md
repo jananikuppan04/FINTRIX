@@ -23,7 +23,9 @@ All queries **must** be parameterized and filtered by `agent_id`.
 | `create_task(agent_id, client_id, due, note, request_id, idempotency_key)` | Transactionally insert task with `UNIQUE(idempotency_key)`. On replay with identical `(client_id, due, note)`, return `(task_dict, True)`. On conflicting payload for same `idempotency_key`, raise `IdempotencyConflictError`. |
 | `list_tasks(agent_id, status=None)` | Return tasks for `agent_id`, optionally filtered by `status` (`pending`/`completed`). |
 | `update_task(agent_id, task_id, status=None, note=None)` | Update owned task and return updated dict, or `None` if unowned. |
-| `log_audit(agent_id, action, target_id, status)` | Persist audit log row for `agent_id`. |
+| `log_audit(agent_id, action, target_id, status, decision, reason_code)` | Persist audit log row (`actor`, `operation`, `decision`, `reason_code`, `timestamp`) for `agent_id` without secrets or raw prompts. |
 | `list_audit_logs(agent_id, limit=50)` | Return recent audit rows for `agent_id` ordered newest first. |
+| `get_client_consent(agent_id, client_id)` | Return `{"client_id", "messaging_consent", "channel"}` for owned client. |
+| `set_client_consent(agent_id, client_id, messaging_consent, channel)` | Persist communication consent update for owned client. |
 
 **Hydration Note:** If M4's `find_clients` or `get_client_by_id` returns client dicts without `sip_records`/`insurance_policies`, `M4RepositoryAdapter` automatically hydrates them by calling `get_sips` and `get_policies`.

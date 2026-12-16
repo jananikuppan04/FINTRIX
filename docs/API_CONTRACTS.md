@@ -72,10 +72,10 @@ Base URL (local development): `http://127.0.0.1:8000/api`
 - **`GET /api/clients`** — Returns `{"agent_id": "AG1", "count": 3, "clients": [...]}`
 - **`GET /api/clients/{client_id}`** — Returns `ClientSummary` or `404`.
 - **`POST /api/clients`** (`201 Created`)
-  - Request: `{"name": "Suresh Reddy", "town": "Karimnagar", "risk_preference": "moderate", "preferred_language": "te"}`
+  - Request: `{"name": "Suresh Reddy", "town": "Karimnagar", "risk_preference": "moderate", "preferred_language": "te", "messaging_consent": true}` (supplying a mismatched `agent_id` returns `403`)
   - Response (`201`): `ClientSummary`
 - **`PUT /api/clients/{client_id}`** (`200 OK`)
-  - Request: `{"town": "Nizamabad", "risk_preference": "low"}` (at least one field required)
+  - Request: `{"town": "Nizamabad", "risk_preference": "low", "messaging_consent": false}` (at least one field required; supplying a mismatched `agent_id` returns `403`)
   - Response (`200`): Updated `ClientSummary`
 
 ### 4. `GET /api/sip` & `GET /api/insurance`
@@ -140,4 +140,4 @@ Base URL (local development): `http://127.0.0.1:8000/api`
 
 ### 8. `GET /api/history`
 - Optional `?limit=50` (`1 <= limit <= 200`).
-- Returns `{"agent_id": "AG1", "count": ..., "history": [...]}` scoped strictly to `AG1`.
+- Returns `{"agent_id": "AG1", "count": ..., "history": [...]}` scoped strictly to `AG1`. Each item includes `audit_id`, `agent_id`, `actor`, `action`, `operation`, `target_id`, `status`, `decision`, `reason_code`, `created_at`, and `timestamp` (never passwords, JWTs, API keys, or full sensitive prompts).

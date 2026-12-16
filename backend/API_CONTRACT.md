@@ -246,3 +246,16 @@ Optional query param: `?status=pending` or `?status=completed`.
   ]
 }
 ```
+
+---
+
+## 7. Additional Implemented Endpoints
+
+See [../docs/API_CONTRACTS.md](../docs/API_CONTRACTS.md) for full request/response schemas for:
+- `GET /api/ready`
+- `POST /api/clients` and `PUT /api/clients/{client_id}` (with `messaging_consent` and `403` agent assignment guard)
+- `GET /api/sip` and `GET /api/insurance`
+- `POST /api/messages/draft` (consent-checked, safety-checked, `auto_sent: false`)
+- `PATCH /api/tasks/{task_id}` (task completion/update)
+- `GET /api/history` (structured audit logs: `actor`, `operation`, `decision`, `reason_code`, `timestamp`)
+
