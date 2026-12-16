@@ -1,0 +1,488 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  BrowserSpeechToText,
+  BrowserTextToSpeech,
+  VOICE_ERROR_CODES,
+  VoiceError,
+  createTranscriptState,
+  getVoiceCapabilities,
+  listen,
+  listenDetailed,
+  normalizeLanguageTag,
+  selectClosestVoice,
+  speak,
+  speakDetailed,
+  stopListening,
+  stopSpeaking,
+  toShortLanguageCode,
+} from './index.js';
+
+function createMockSpeechRecognitionFactory(behavior) {
+  const instances = [];
+
+  class MockSpeechRecognition {
+    constructor() {
+      this.lang = '';
+      this.interimResults = false;
+      this.continuous = false;
+      this.maxAlternatives = 1;
+      this.onstart = null;
+      this.onresult = null;
+      this.onerror = null;
+      this.onend = null;
+      this.stopped = false;
+      this.aborted = false;
+      instances.push(this);
+    }
+
+    start() {
+      behavior.onStart?.(this);
+    }
+
+    stop() {
+      this.stopped = true;
+      behavior.onStop?.(this);
+    }
+
+    abort() {
+      this.aborted = true;
+      behavior.onAbort?.(this);
+    }
+  }
+
+  return { MockSpeechRecognition, instances };
+}
+
+function createMockSpeechSynthesisEnv(voices = [], behavior = {}) {
+  const utterances = [];
+  const listeners = new Map();
+
+  class MockUtterance {
+    constructor(text) {
+      this.text = text;
+      this.voice = null;
+      this.lang = '';
+      this.rate = 1;
+      this.pitch = 1;
+      this.volume = 1;
+      this.onstart = null;
+      this.onend = null;
+      this.onerror = null;
+    }
+  }
+
+  const speechSynthesis = {
+    speaking: false,
+    pending: false,
+    getVoices: () => voices,
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) {
+        listeners.set(type, new Set());
+      }
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchVoicesChanged(nextVoices) {
+      voices = nextVoices;
+      for (const fn of listeners.get('voiceschanged') ?? []) {
+        fn();
+      }
+    },
+    speak(utterance) {
+      utterances.push(utterance);
+      speechSynthesis.speaking = true;
+      behavior.onSpeak?.(utterance, speechSynthesis);
+    },
+    cancel() {
+      speechSynthesis.speaking = false;
+      speechSynthesis.pending = false;
+      behavior.onCancel?.(utterances.at(-1), speechSynthesis);
+    },
+  };
+
+  return {
+    env: {
+      SpeechSynthesisUtterance: MockUtterance,
+      speechSynthesis,
+    },
+    utterances,
+    speechSynthesis,
+  };
+}
+
+function withMockGlobals(mocks, fn) {
+  const keys = ['SpeechRecognition', 'webkitSpeechRecognition', 'speechSynthesis', 'SpeechSynthesisUtterance', 'navigator'];
+  const originals = new Map();
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(globalThis, key)) {
+      originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    } else {
+      originals.set(key, null);
+    }
+    if (Object.prototype.hasOwnProperty.call(mocks, key)) {
+      Object.defineProperty(globalThis, key, {
+        value: mocks[key],
+        configurable: true,
+        writable: true,
+      });
+    }
+  }
+
+  return Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      for (const [key, desc] of originals.entries()) {
+        if (desc) {
+          Object.defineProperty(globalThis, key, desc);
+        } else {
+          delete globalThis[key];
+        }
+      }
+    });
+}
+
+test('language mapping covers en, te, hi, ta and rejects unsupported codes', () => {
+  assert.equal(normalizeLanguageTag('en'), 'en-IN');
+  assert.equal(normalizeLanguageTag('en-IN'), 'en-IN');
+  assert.equal(normalizeLanguageTag('te'), 'te-IN');
+  assert.equal(normalizeLanguageTag('te_IN'), 'te-IN');
+  assert.equal(normalizeLanguageTag('hi'), 'hi-IN');
+  assert.equal(normalizeLanguageTag('HI-in'), 'hi-IN');
+  assert.equal(normalizeLanguageTag('ta'), 'ta-IN');
+  assert.equal(normalizeLanguageTag('ta-IN'), 'ta-IN');
+  assert.equal(normalizeLanguageTag('fr-FR'), null);
+  assert.equal(toShortLanguageCode('te-IN'), 'te');
+  assert.equal(toShortLanguageCode('unknown'), null);
+});
+
+for (const sample of [
+  { input: 'en', expectedLang: 'en-IN', interim: 'What is Ravi', final: "What is Ravi Kumar's SIP?" },
+  { input: 'te', expectedLang: 'te-IN', interim: 'రవి కుమార్', final: 'రవి కుమార్ గారి SIP వివరాలు చెప్పండి.' },
+  { input: 'hi', expectedLang: 'hi-IN', interim: 'फ़ातिमा की', final: 'फ़ातिमा की पॉलिसी कब रिन्यू होगी?' },
+  { input: 'ta', expectedLang: 'ta-IN', interim: 'ரவி குமார்', final: 'ரவி குமாரின் SIP விவரங்கள் என்ன?' },
+]) {
+  test(`STT listen() captures interim and final transcript for ${sample.expectedLang}`, async () => {
+    const interimEvents = [];
+    const { MockSpeechRecognition, instances } = createMockSpeechRecognitionFactory({
+      onStart(rec) {
+        rec.onstart?.();
+        rec.onresult?.({
+          results: [{ isFinal: false, 0: { transcript: sample.interim } }],
+        });
+        rec.onresult?.({
+          results: [{ isFinal: true, 0: { transcript: sample.final } }],
+        });
+        rec.onend?.();
+      },
+    });
+
+    await withMockGlobals(
+      {
+        SpeechRecognition: MockSpeechRecognition,
+        webkitSpeechRecognition: undefined,
+        navigator: {},
+      },
+      async () => {
+        const transcript = await listen(sample.input, {
+          onInterimResult: (interim, combined) => interimEvents.push({ interim, combined }),
+        });
+
+        assert.equal(instances.length, 1);
+        assert.equal(instances[0].lang, sample.expectedLang);
+        assert.equal(transcript, sample.final);
+        assert.equal(interimEvents[0].interim, sample.interim);
+      }
+    );
+  });
+}
+
+test('STT handles microphone permission denial via Web Speech error and Permissions API', async () => {
+  const { MockSpeechRecognition } = createMockSpeechRecognitionFactory({
+    onStart(rec) {
+      rec.onerror?.({ error: 'not-allowed' });
+    },
+  });
+
+  await withMockGlobals(
+    {
+      SpeechRecognition: MockSpeechRecognition,
+      navigator: {},
+    },
+    async () => {
+      await assert.rejects(
+        () => listen('te'),
+        (err) =>
+          err instanceof VoiceError &&
+          err.code === VOICE_ERROR_CODES.PERMISSION_DENIED &&
+          err.fallbackToText === true
+      );
+    }
+  );
+
+  await withMockGlobals(
+    {
+      SpeechRecognition: MockSpeechRecognition,
+      navigator: {
+        permissions: {
+          query: async () => ({ state: 'denied' }),
+        },
+      },
+    },
+    async () => {
+      const result = await listenDetailed('hi');
+      assert.equal(result.ok, false);
+      assert.equal(result.fallbackToText, true);
+      assert.equal(result.error?.code, VOICE_ERROR_CODES.PERMISSION_DENIED);
+    }
+  );
+});
+
+test('STT and TTS handle unsupported browser gracefully', async () => {
+  await withMockGlobals(
+    {
+      SpeechRecognition: undefined,
+      webkitSpeechRecognition: undefined,
+      speechSynthesis: undefined,
+      SpeechSynthesisUtterance: undefined,
+      navigator: {},
+    },
+    async () => {
+      await assert.rejects(
+        () => listen('en'),
+        (err) =>
+          err instanceof VoiceError &&
+          err.code === VOICE_ERROR_CODES.UNSUPPORTED_BROWSER &&
+          err.fallbackToText === true
+      );
+
+      const spoken = await speak('Hello', 'en');
+      assert.equal(spoken, false);
+    }
+  );
+});
+
+test('STT handles empty transcription (no-speech and empty onend)', async () => {
+  const noSpeechFactory = createMockSpeechRecognitionFactory({
+    onStart(rec) {
+      rec.onerror?.({ error: 'no-speech' });
+    },
+  });
+  const emptyEndFactory = createMockSpeechRecognitionFactory({
+    onStart(rec) {
+      rec.onresult?.({ results: [{ isFinal: true, 0: { transcript: '   ' } }] });
+      rec.onend?.();
+    },
+  });
+
+  const sttNoSpeech = new BrowserSpeechToText({ SpeechRecognition: noSpeechFactory.MockSpeechRecognition });
+  await assert.rejects(
+    () => sttNoSpeech.listen('en'),
+    (err) => err.code === VOICE_ERROR_CODES.EMPTY_TRANSCRIPT && err.fallbackToText === true
+  );
+
+  const sttEmpty = new BrowserSpeechToText({ SpeechRecognition: emptyEndFactory.MockSpeechRecognition });
+  await assert.rejects(
+    () => sttEmpty.listen('ta'),
+    (err) => err.code === VOICE_ERROR_CODES.EMPTY_TRANSCRIPT && err.fallbackToText === true
+  );
+});
+
+test('STT maps audio-capture and network errors cleanly', async () => {
+  for (const [nativeError, expectedCode] of [
+    ['audio-capture', VOICE_ERROR_CODES.AUDIO_CAPTURE_ERROR],
+    ['network', VOICE_ERROR_CODES.NETWORK_ERROR],
+    ['language-not-supported', VOICE_ERROR_CODES.LANGUAGE_NOT_SUPPORTED],
+  ]) {
+    const { MockSpeechRecognition } = createMockSpeechRecognitionFactory({
+      onStart(rec) {
+        rec.onerror?.({ error: nativeError });
+      },
+    });
+    const stt = new BrowserSpeechToText({ SpeechRecognition: MockSpeechRecognition });
+    await assert.rejects(
+      () => stt.listen('hi'),
+      (err) => err.code === expectedCode && err.fallbackToText === true
+    );
+  }
+});
+
+test('Typed-input fallback preserves existing text and never auto-submits transcripts', () => {
+  const draft = createTranscriptState('Ravi Kumar Medchal');
+  assert.equal(draft.getState().text, 'Ravi Kumar Medchal');
+  assert.equal(draft.getState().needsConfirmation, false);
+
+  // Voice failure preserves typed input
+  const afterError = draft.preserveOnVoiceFailure(
+    new VoiceError(VOICE_ERROR_CODES.PERMISSION_DENIED, 'Denied')
+  );
+  assert.equal(afterError.text, 'Ravi Kumar Medchal');
+
+  // Voice success populates editable text and marks needsConfirmation=true (never auto-submitted)
+  const afterVoice = draft.applyVoiceTranscript('రవి కుమార్ SIP');
+  assert.equal(afterVoice.text, 'రవి కుమార్ SIP');
+  assert.equal(afterVoice.needsConfirmation, true);
+
+  // User edits transcript before explicit confirmation
+  draft.setTypedText('రవి కుమార్ మెడ్చల్ SIP');
+  assert.equal(draft.confirmForSubmit(), 'రవి కుమార్ మెడ్చల్ SIP');
+});
+
+test('stopListening() flushes interim/final speech and stops active recognition', async () => {
+  const { MockSpeechRecognition } = createMockSpeechRecognitionFactory({
+    onStart(rec) {
+      rec.onstart?.();
+      rec.onresult?.({
+        results: [{ isFinal: false, 0: { transcript: 'Ravi Kumar Warangal' } }],
+      });
+    },
+    onStop(rec) {
+      rec.onend?.();
+    },
+  });
+
+  await withMockGlobals(
+    {
+      SpeechRecognition: MockSpeechRecognition,
+      navigator: {},
+    },
+    async () => {
+      assert.equal(stopListening(), false);
+      const promise = listen('en');
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(stopListening(), true);
+      const transcript = await promise;
+      assert.equal(transcript, 'Ravi Kumar Warangal');
+    }
+  );
+});
+
+for (const langCase of [
+  { code: 'en', bcp47: 'en-IN', text: "Ravi Kumar's SIP is ₹5,000.", voiceLang: 'en-IN' },
+  { code: 'te', bcp47: 'te-IN', text: 'రవి కుమార్ గారి SIP ₹5,000.', voiceLang: 'te-IN' },
+  { code: 'hi', bcp47: 'hi-IN', text: 'फ़ातिमा की पॉलिसी ₹12,000 है।', voiceLang: 'hi-IN' },
+  { code: 'ta', bcp47: 'ta-IN', text: 'ரவி குமாரின் SIP ₹5,000.', voiceLang: 'ta-IN' },
+]) {
+  test(`TTS speak() selects matching voice and completes playback for ${langCase.bcp47}`, async () => {
+    const voices = [
+      { name: 'English India', lang: 'en-IN', localService: true },
+      { name: 'Telugu India', lang: 'te-IN', localService: false },
+      { name: 'Hindi India', lang: 'hi-IN', localService: true },
+      { name: 'Tamil India', lang: 'ta-IN', localService: false },
+    ];
+    const { env, utterances } = createMockSpeechSynthesisEnv(voices, {
+      onSpeak(utterance, synth) {
+        utterance.onstart?.();
+        synth.speaking = false;
+        utterance.onend?.();
+      },
+    });
+
+    await withMockGlobals(env, async () => {
+      const ok = await speak(langCase.text, langCase.code);
+      assert.equal(ok, true);
+      assert.equal(utterances.length, 1);
+      assert.equal(utterances[0].lang, langCase.voiceLang);
+      assert.equal(utterances[0].text, langCase.text);
+    });
+  });
+}
+
+test('TTS selects closest matching English voice when en-IN is absent and rejects missing regional voice', async () => {
+  const englishOnlyVoices = [
+    { name: 'US English', lang: 'en-US', localService: true },
+    { name: 'UK English', lang: 'en-GB', localService: true },
+  ];
+
+  assert.equal(selectClosestVoice('en-IN', englishOnlyVoices)?.lang, 'en-GB');
+  assert.equal(selectClosestVoice('te-IN', englishOnlyVoices), null);
+
+  const { env } = createMockSpeechSynthesisEnv(englishOnlyVoices, {
+    onSpeak(utterance, synth) {
+      synth.speaking = false;
+      utterance.onend?.();
+    },
+  });
+
+  const tts = new BrowserTextToSpeech(env);
+  const enResult = await tts.speakDetailed('Hello agent', 'en');
+  assert.equal(enResult.possible, true);
+  assert.equal(enResult.completed, true);
+  assert.equal(enResult.voiceLang, 'en-GB');
+  assert.equal(enResult.keepTextVisible, true);
+
+  const teResult = await tts.speakDetailed('నమస్కారం', 'te');
+  assert.equal(teResult.possible, false);
+  assert.equal(teResult.completed, false);
+  assert.equal(teResult.keepTextVisible, true);
+  assert.equal(teResult.error?.code, VOICE_ERROR_CODES.VOICE_UNAVAILABLE);
+});
+
+test('TTS stopSpeaking() cancels active playback cleanly', async () => {
+  const voices = [{ name: 'Hindi India', lang: 'hi-IN', localService: true }];
+  const { env } = createMockSpeechSynthesisEnv(voices, {
+    onSpeak(utterance) {
+      utterance.onstart?.();
+      // Keep speaking until cancelled
+    },
+    onCancel(utterance) {
+      utterance?.onerror?.({ error: 'canceled' });
+    },
+  });
+
+  await withMockGlobals(env, async () => {
+    assert.equal(stopSpeaking(), false);
+    const speakPromise = speakDetailed('नमस्ते', 'hi');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(stopSpeaking(), true);
+    const result = await speakPromise;
+    assert.equal(result.stopped, true);
+    assert.equal(result.keepTextVisible, true);
+    assert.equal(result.error, null);
+  });
+});
+
+test('TTS waits for async voiceschanged event when initial voice list is empty', async () => {
+  const { env, speechSynthesis } = createMockSpeechSynthesisEnv([], {
+    onSpeak(utterance, synth) {
+      synth.speaking = false;
+      utterance.onend?.();
+    },
+  });
+
+  const tts = new BrowserTextToSpeech(env);
+  const promise = tts.speakDetailed('வணக்கம்', 'ta', { voiceLookupTimeoutMs: 500 });
+  setTimeout(() => {
+    speechSynthesis.dispatchVoicesChanged([{ name: 'Tamil Voice', lang: 'ta-IN', localService: false }]);
+  }, 20);
+
+  const result = await promise;
+  assert.equal(result.possible, true);
+  assert.equal(result.completed, true);
+  assert.equal(result.voiceName, 'Tamil Voice');
+});
+
+test('getVoiceCapabilities reports per-language STT and TTS availability', async () => {
+  const { MockSpeechRecognition } = createMockSpeechRecognitionFactory({});
+  const { env } = createMockSpeechSynthesisEnv([
+    { name: 'English India', lang: 'en-IN', localService: true },
+    { name: 'Hindi India', lang: 'hi-IN', localService: true },
+  ]);
+
+  const caps = await getVoiceCapabilities({
+    ...env,
+    SpeechRecognition: MockSpeechRecognition,
+    navigator: { permissions: { query: async () => ({ state: 'prompt' }) } },
+  });
+
+  assert.equal(caps.sttSupported, true);
+  assert.equal(caps.ttsSupported, true);
+  assert.equal(caps.microphonePermission, 'prompt');
+  assert.equal(caps.languages.en.ttsVoiceAvailable, true);
+  assert.equal(caps.languages.hi.ttsVoiceAvailable, true);
+  assert.equal(caps.languages.te.ttsVoiceAvailable, false);
+  assert.equal(caps.languages.ta.ttsVoiceAvailable, false);
+});
