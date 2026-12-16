@@ -32,7 +32,14 @@ class AuthService:
             role=agent.role,
             settings=self._settings,
         )
-        self._db.log_audit(agent.agent_id, "login", agent.agent_id, "success")
+        self._db.log_audit(
+            agent.agent_id,
+            "login",
+            agent.agent_id,
+            "success",
+            decision="allow",
+            reason_code="valid_credentials",
+        )
         return LoginResponse(
             access_token=token,
             token_type="bearer",

@@ -13,6 +13,7 @@ from app.core.exceptions import AuthenticationError, AuthorizationError, RateLim
 from app.core.security import decode_access_token
 from app.integrations.m1_ai import M1AIEngineProtocol, TemporaryM1AIEngine
 from app.integrations.m4_db import M4DatabaseProtocol
+from app.services.action_safety import ActionSafetyEnvelope
 from app.services.ask_service import AskService
 from app.services.auth_service import AuthService
 from app.services.client_service import ClientService
@@ -105,6 +106,12 @@ def enforce_ask_rate_limit(
         raise RateLimitError(retry_after=retry_after)
 
 
+def get_action_safety_envelope(
+    db: M4DatabaseProtocol = Depends(get_db_repo),
+) -> ActionSafetyEnvelope:
+    return ActionSafetyEnvelope(db=db)
+
+
 def get_auth_service(
     db: M4DatabaseProtocol = Depends(get_db_repo),
     settings: Settings = Depends(get_app_settings),
@@ -114,8 +121,9 @@ def get_auth_service(
 
 def get_client_service(
     db: M4DatabaseProtocol = Depends(get_db_repo),
+    envelope: ActionSafetyEnvelope = Depends(get_action_safety_envelope),
 ) -> ClientService:
-    return ClientService(db=db)
+    return ClientService(db=db, envelope=envelope)
 
 
 def get_ask_service(
@@ -123,15 +131,17 @@ def get_ask_service(
     ai: M1AIEngineProtocol = Depends(get_ai_engine),
     safety: FinancialSafetyService = Depends(get_safety_service),
     settings: Settings = Depends(get_app_settings),
+    envelope: ActionSafetyEnvelope = Depends(get_action_safety_envelope),
 ) -> AskService:
     fallback_ai = ai if isinstance(ai, TemporaryM1AIEngine) else TemporaryM1AIEngine(settings)
-    return AskService(db=db, ai=ai, safety=safety, fallback_ai=fallback_ai)
+    return AskService(db=db, ai=ai, safety=safety, fallback_ai=fallback_ai, envelope=envelope)
 
 
 def get_task_service(
     db: M4DatabaseProtocol = Depends(get_db_repo),
+    envelope: ActionSafetyEnvelope = Depends(get_action_safety_envelope),
 ) -> TaskService:
-    return TaskService(db=db)
+    return TaskService(db=db, envelope=envelope)
 
 
 def get_message_draft_service(
@@ -139,9 +149,10 @@ def get_message_draft_service(
     ai: M1AIEngineProtocol = Depends(get_ai_engine),
     safety: FinancialSafetyService = Depends(get_safety_service),
     settings: Settings = Depends(get_app_settings),
+    envelope: ActionSafetyEnvelope = Depends(get_action_safety_envelope),
 ) -> MessageDraftService:
     fallback_ai = ai if isinstance(ai, TemporaryM1AIEngine) else TemporaryM1AIEngine(settings)
-    return MessageDraftService(db=db, ai=ai, safety=safety, fallback_ai=fallback_ai)
+    return MessageDraftService(db=db, ai=ai, safety=safety, fallback_ai=fallback_ai, envelope=envelope)
 
 
 def get_history_service(

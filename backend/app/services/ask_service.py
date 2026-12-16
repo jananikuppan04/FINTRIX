@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from app.integrations.m1_ai import M1AIEngineProtocol, ParsedIntent, TemporaryM1AIEngine
 from app.integrations.m4_db import M4DatabaseProtocol
 from app.schemas.ask import AskRequest, AskResponse, ClarificationOption
+from app.services.action_safety import ActionSafetyEnvelope
 from app.services.safety_service import FinancialSafetyService
 
 
@@ -19,17 +20,26 @@ class AskService:
         ai: M1AIEngineProtocol,
         safety: FinancialSafetyService,
         fallback_ai: TemporaryM1AIEngine,
+        envelope: Optional[ActionSafetyEnvelope] = None,
     ) -> None:
         self._db = db
         self._ai = ai
         self._safety = safety
         self._fallback_ai = fallback_ai
+        self._envelope = envelope or ActionSafetyEnvelope(db)
 
     def process_question(self, agent_id: str, payload: AskRequest) -> AskResponse:
         # 1. Check unconditional safety refusals before calling external AI or creating drafts.
         pre_refusal = self._safety.check_unconditional_refusal(payload.text)
         if pre_refusal is not None:
-            self._db.log_audit(agent_id, "ask_refuse", None, "refused")
+            self._envelope.record_audit(
+                agent_id=agent_id,
+                operation="ask",
+                target_id=None,
+                status="refused",
+                decision="refuse",
+                reason_code="unsafe_financial_request",
+            )
             return pre_refusal
 
         # 2. Parse intent and entities via M1 (falls back cleanly if Gemini is unavailable).
@@ -41,10 +51,15 @@ class AskService:
         matches = self._resolve_authorized_matches(agent_id=agent_id, payload=payload, parsed=parsed)
 
         if not matches:
-            # Never reveal whether an inaccessible client (e.g., AG2's C004) exists.
-            # If the request itself is an unsafe guarantee/risk/product selection without a match,
-            # still check intent-based refusal so unsafe requests never leak or draft.
             if parsed.intent in {"unsafe_guarantee", "unsafe_risk_recommendation", "unsafe_product_selection"}:
+                self._envelope.record_audit(
+                    agent_id=agent_id,
+                    operation="ask",
+                    target_id=None,
+                    status="refused",
+                    decision="refuse",
+                    reason_code="unsafe_financial_intent",
+                )
                 return AskResponse(
                     decision="refuse",
                     reply="Refused: FINTRIX cannot make unsupported return promises or unsuitable product recommendations.",
@@ -53,7 +68,14 @@ class AskService:
                     fallback_used=parsed.fallback_used,
                     reduced_functionality=parsed.fallback_used,
                 )
-            self._db.log_audit(agent_id, "ask_lookup", None, "unavailable")
+            self._envelope.record_audit(
+                agent_id=agent_id,
+                operation="ask",
+                target_id=None,
+                status="unavailable",
+                decision="unavailable",
+                reason_code="no_authorized_client_match",
+            )
             return AskResponse(
                 decision="unavailable",
                 reply="No authorised client record matching your request is available.",
@@ -74,7 +96,14 @@ class AskService:
                 )
                 for m in matches
             ]
-            self._db.log_audit(agent_id, "ask_clarify", None, "clarify")
+            self._envelope.record_audit(
+                agent_id=agent_id,
+                operation="ask",
+                target_id=None,
+                status="clarify",
+                decision="clarify",
+                reason_code="duplicate_client_name",
+            )
             return AskResponse(
                 decision="clarify",
                 reply=(
@@ -97,10 +126,35 @@ class AskService:
             client=client,
         )
         if client_refusal is not None:
-            self._db.log_audit(agent_id, "ask_refuse", client["client_id"], "refused")
+            self._envelope.record_audit(
+                agent_id=agent_id,
+                operation="ask",
+                target_id=client["client_id"],
+                status="refused",
+                decision="refuse",
+                reason_code="client_suitability_conflict",
+            )
             return client_refusal
 
-        # 6. Generate response through M1 and verify against M4 database evidence.
+        # 6. If drafting a message via /api/ask, enforce communication consent via Action Safety Envelope.
+        if parsed.intent == "draft_message":
+            consent_check = self._envelope.check_communication_consent(
+                agent_id=agent_id,
+                client_id=client["client_id"],
+                operation="ask_draft",
+            )
+            if not consent_check.allowed:
+                return AskResponse(
+                    decision="refuse",
+                    reply=consent_check.message,
+                    evidence=[f"{client['client_id']}.consent"],
+                    draft=None,
+                    selected_client_id=client["client_id"],
+                    fallback_used=parsed.fallback_used,
+                    reduced_functionality=parsed.fallback_used,
+                )
+
+        # 7. Generate response through M1 and verify against M4 database evidence.
         raw_response = self._ai.respond(parsed, [client], language=payload.language)
 
         final_response = self._safety.validate_and_finalize(
@@ -110,7 +164,14 @@ class AskService:
             language=payload.language,
             fallback_builder=self._fallback_ai,
         )
-        self._db.log_audit(agent_id, f"ask_{final_response.decision}", client["client_id"], final_response.decision)
+        self._envelope.record_audit(
+            agent_id=agent_id,
+            operation="ask",
+            target_id=client["client_id"],
+            status=final_response.decision,
+            decision=final_response.decision,
+            reason_code=f"ask_{final_response.decision}",
+        )
         return final_response
 
     def _resolve_authorized_matches(
@@ -126,11 +187,8 @@ class AskService:
                 client_id=payload.selected_client_id,
             )
             if selected is None:
-                # Could be an unauthorized client ID (e.g. C004); return empty -> unavailable.
                 return []
 
-            # If the user's new text explicitly specifies a different town or client name,
-            # do not retain stale client data; query fresh by the text entities instead.
             town_differs = bool(parsed.town and parsed.town.lower() != selected["town"].lower())
             name_differs = bool(
                 parsed.client_name

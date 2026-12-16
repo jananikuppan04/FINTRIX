@@ -13,29 +13,38 @@ from app.schemas.task import (
     TaskListResponse,
     UpdateTaskRequest,
 )
+from app.services.action_safety import ActionSafetyEnvelope
 
 
 class TaskService:
-    """Manages agent-scoped callback tasks via M4."""
+    """Manages agent-scoped callback tasks via M4 and ActionSafetyEnvelope."""
 
-    def __init__(self, db: M4DatabaseProtocol) -> None:
+    def __init__(self, db: M4DatabaseProtocol, envelope: Optional[ActionSafetyEnvelope] = None) -> None:
         self._db = db
+        self._envelope = envelope or ActionSafetyEnvelope(db)
 
     def create_task(self, agent_id: str, payload: CreateTaskRequest) -> CreateTaskResponse:
         # 1. Verify client exists AND belongs to the authenticated agent.
-        client = self._db.get_client_by_id(agent_id=agent_id, client_id=payload.client_id)
-        if not client:
-            raise ResourceNotFoundError("Client record was not found.")
-
+        client = self._envelope.verify_client_ownership(
+            agent_id=agent_id,
+            client_id=payload.client_id,
+            operation="create_task",
+        )
         due_str = payload.due.isoformat()
 
-        # 2. Enforce explicit human confirmation before persisting.
-        if not payload.confirmed:
+        # 2. Enforce explicit human approval before persisting.
+        approval = self._envelope.check_human_approval(
+            agent_id=agent_id,
+            client_id=client["client_id"],
+            confirmed=payload.confirmed,
+            operation="create_task",
+        )
+        if not approval.allowed:
             return CreateTaskResponse(
                 status="confirmation_required",
                 saved=False,
                 duplicate_prevented=False,
-                message="Callback task preview generated. Explicit confirmation is required before saving.",
+                message=approval.message,
                 task=None,
                 preview={
                     "client_id": client["client_id"],
@@ -57,11 +66,13 @@ class TaskService:
             request_id=payload.request_id,
             idempotency_key=idempotency_key,
         )
-        self._db.log_audit(
-            agent_id,
-            "create_task",
-            task_dict["task_id"],
-            "idempotent_replay" if duplicate_prevented else "committed",
+        self._envelope.record_audit(
+            agent_id=agent_id,
+            operation="create_task",
+            target_id=task_dict["task_id"],
+            status="idempotent_replay" if duplicate_prevented else "committed",
+            decision="allow",
+            reason_code="idempotent_replay" if duplicate_prevented else "human_approved_commit",
         )
 
         message = (
@@ -99,12 +110,22 @@ class TaskService:
             note=payload.note,
         )
         if not row:
+            self._envelope.record_audit(
+                agent_id=agent_id,
+                operation="update_task",
+                target_id=task_id,
+                status="denied",
+                decision="deny",
+                reason_code="task_not_owned_or_missing",
+            )
             raise ResourceNotFoundError("Callback task was not found.")
 
-        self._db.log_audit(
-            agent_id,
-            "update_task",
-            row["task_id"],
-            f"status:{row['status']}",
+        self._envelope.record_audit(
+            agent_id=agent_id,
+            operation="update_task",
+            target_id=row["task_id"],
+            status=f"status:{row['status']}",
+            decision="allow",
+            reason_code="task_updated",
         )
         return TaskItem(**row)

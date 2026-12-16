@@ -59,6 +59,8 @@ class CreateClientRequest(BaseModel):
     town: str = Field(..., min_length=2, max_length=80)
     risk_preference: RiskPreference = "low"
     preferred_language: SupportedLanguage = "en"
+    messaging_consent: bool = True
+    agent_id: Optional[str] = Field(default=None, max_length=32)
 
     @field_validator("name", "town")
     @classmethod
@@ -76,6 +78,8 @@ class UpdateClientRequest(BaseModel):
     town: Optional[str] = Field(default=None, min_length=2, max_length=80)
     risk_preference: Optional[RiskPreference] = None
     preferred_language: Optional[SupportedLanguage] = None
+    messaging_consent: Optional[bool] = None
+    agent_id: Optional[str] = Field(default=None, max_length=32)
 
     @field_validator("name", "town")
     @classmethod

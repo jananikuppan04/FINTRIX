@@ -12,10 +12,15 @@ class AuditLogItem(BaseModel):
 
     audit_id: str
     agent_id: str
+    actor: str = ""
     action: str
+    operation: str = ""
     target_id: Optional[str] = None
     status: str
+    decision: str = "allow"
+    reason_code: str = "ok"
     created_at: str
+    timestamp: str = ""
 
 
 class HistoryListResponse(BaseModel):

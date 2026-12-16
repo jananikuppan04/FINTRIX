@@ -108,9 +108,27 @@ class M4DatabaseProtocol(Protocol):
         note: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]: ...
 
-    def log_audit(self, agent_id: str, action: str, target_id: Optional[str], status: str) -> None: ...
+    def log_audit(
+        self,
+        agent_id: str,
+        action: str,
+        target_id: Optional[str],
+        status: str,
+        decision: str = "allow",
+        reason_code: str = "ok",
+    ) -> None: ...
 
     def list_audit_logs(self, agent_id: str, limit: int = 50) -> List[Dict[str, Any]]: ...
+
+    def get_client_consent(self, agent_id: str, client_id: str) -> Dict[str, Any]: ...
+
+    def set_client_consent(
+        self,
+        agent_id: str,
+        client_id: str,
+        messaging_consent: bool,
+        channel: str = "whatsapp",
+    ) -> Optional[Dict[str, Any]]: ...
 
 
 class M4RepositoryAdapter:
@@ -253,11 +271,46 @@ class M4RepositoryAdapter:
         row = self._target.update_task(agent_id=agent_id, task_id=task_id, status=status, note=note)
         return dict(row) if row else None
 
-    def log_audit(self, agent_id: str, action: str, target_id: Optional[str], status: str) -> None:
-        self._target.log_audit(agent_id, action, target_id, status)
+    def log_audit(
+        self,
+        agent_id: str,
+        action: str,
+        target_id: Optional[str],
+        status: str,
+        decision: str = "allow",
+        reason_code: str = "ok",
+    ) -> None:
+        try:
+            self._target.log_audit(agent_id, action, target_id, status, decision, reason_code)
+        except TypeError:
+            self._target.log_audit(agent_id, action, target_id, status)
 
     def list_audit_logs(self, agent_id: str, limit: int = 50) -> List[Dict[str, Any]]:
-        return [dict(r) for r in self._target.list_audit_logs(agent_id, limit)]
+        rows = [dict(r) for r in self._target.list_audit_logs(agent_id, limit)]
+        for row in rows:
+            row.setdefault("actor", row.get("agent_id", agent_id))
+            row.setdefault("operation", row.get("action", "unknown"))
+            row.setdefault("decision", row.get("status", "allow"))
+            row.setdefault("reason_code", "ok")
+            row.setdefault("timestamp", row.get("created_at", ""))
+        return rows
+
+    def get_client_consent(self, agent_id: str, client_id: str) -> Dict[str, Any]:
+        if hasattr(self._target, "get_client_consent"):
+            return dict(self._target.get_client_consent(agent_id, client_id))
+        return {"client_id": client_id, "messaging_consent": True, "channel": "whatsapp"}
+
+    def set_client_consent(
+        self,
+        agent_id: str,
+        client_id: str,
+        messaging_consent: bool,
+        channel: str = "whatsapp",
+    ) -> Optional[Dict[str, Any]]:
+        if hasattr(self._target, "set_client_consent"):
+            row = self._target.set_client_consent(agent_id, client_id, messaging_consent, channel)
+            return dict(row) if row else None
+        return None
 
 
 class TemporaryM4SQLiteRepository:
@@ -338,12 +391,24 @@ class TemporaryM4SQLiteRepository:
                     FOREIGN KEY (client_id) REFERENCES clients(client_id)
                 );
 
+                CREATE TABLE IF NOT EXISTS consent (
+                    client_id TEXT PRIMARY KEY,
+                    agent_id TEXT NOT NULL,
+                    messaging_consent INTEGER NOT NULL DEFAULT 1,
+                    channel TEXT NOT NULL DEFAULT 'whatsapp',
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (client_id) REFERENCES clients(client_id),
+                    FOREIGN KEY (agent_id) REFERENCES agents(agent_id)
+                );
+
                 CREATE TABLE IF NOT EXISTS audit_logs (
                     audit_id TEXT PRIMARY KEY,
                     agent_id TEXT NOT NULL,
                     action TEXT NOT NULL,
                     target_id TEXT,
                     status TEXT NOT NULL,
+                    decision TEXT NOT NULL DEFAULT 'allow',
+                    reason_code TEXT NOT NULL DEFAULT 'ok',
                     created_at TEXT NOT NULL
                 );
                 """
@@ -393,6 +458,18 @@ class TemporaryM4SQLiteRepository:
         conn.executemany(
             "INSERT INTO insurance_policies (policy_id, client_id, agent_id, policy_name, premium_inr, renewal_date, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
             policies,
+        )
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        consents = [
+            ("C001", "AG1", 1, "whatsapp", now_iso),
+            ("C002", "AG1", 1, "whatsapp", now_iso),
+            ("C003", "AG1", 1, "whatsapp", now_iso),
+            ("C004", "AG2", 1, "whatsapp", now_iso),
+        ]
+        conn.executemany(
+            "INSERT INTO consent (client_id, agent_id, messaging_consent, channel, updated_at) VALUES (?, ?, ?, ?, ?)",
+            consents,
         )
 
     def health_check(self) -> bool:
@@ -524,6 +601,7 @@ class TemporaryM4SQLiteRepository:
         preferred_language: str = "en",
     ) -> Dict[str, Any]:
         client_id = f"C-{uuid.uuid4().hex[:6].upper()}"
+        now_iso = datetime.now(timezone.utc).isoformat()
         with self._connect() as conn:
             conn.execute(
                 """
@@ -531,6 +609,13 @@ class TemporaryM4SQLiteRepository:
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (client_id, agent_id, name.strip(), town.strip(), risk_preference, preferred_language),
+            )
+            conn.execute(
+                """
+                INSERT INTO consent (client_id, agent_id, messaging_consent, channel, updated_at)
+                VALUES (?, ?, 1, 'whatsapp', ?)
+                """,
+                (client_id, agent_id, now_iso),
             )
             row = conn.execute(
                 """
@@ -792,16 +877,24 @@ class TemporaryM4SQLiteRepository:
             ).fetchone()
             return self._row_to_task(refreshed)
 
-    def log_audit(self, agent_id: str, action: str, target_id: Optional[str], status: str) -> None:
+    def log_audit(
+        self,
+        agent_id: str,
+        action: str,
+        target_id: Optional[str],
+        status: str,
+        decision: str = "allow",
+        reason_code: str = "ok",
+    ) -> None:
         audit_id = f"AUD-{uuid.uuid4().hex[:10].upper()}"
         now_iso = datetime.now(timezone.utc).isoformat()
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO audit_logs (audit_id, agent_id, action, target_id, status, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO audit_logs (audit_id, agent_id, action, target_id, status, decision, reason_code, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (audit_id, agent_id, action, target_id, status, now_iso),
+                (audit_id, agent_id, action, target_id, status, decision, reason_code, now_iso),
             )
 
     def list_audit_logs(self, agent_id: str, limit: int = 50) -> List[Dict[str, Any]]:
@@ -809,7 +902,7 @@ class TemporaryM4SQLiteRepository:
         with self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT audit_id, agent_id, action, target_id, status, created_at
+                SELECT audit_id, agent_id, action, target_id, status, decision, reason_code, created_at
                 FROM audit_logs
                 WHERE agent_id = ?
                 ORDER BY created_at DESC
@@ -817,7 +910,68 @@ class TemporaryM4SQLiteRepository:
                 """,
                 (agent_id, safe_limit),
             ).fetchall()
-            return [dict(r) for r in rows]
+            results: List[Dict[str, Any]] = []
+            for r in rows:
+                item = dict(r)
+                item["actor"] = item["agent_id"]
+                item["operation"] = item["action"]
+                item["timestamp"] = item["created_at"]
+                results.append(item)
+            return results
+
+    def get_client_consent(self, agent_id: str, client_id: str) -> Dict[str, Any]:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT client_id, messaging_consent, channel, updated_at
+                FROM consent
+                WHERE agent_id = ? AND UPPER(client_id) = UPPER(?)
+                LIMIT 1
+                """,
+                (agent_id, client_id.strip()),
+            ).fetchone()
+            if not row:
+                return {"client_id": client_id, "messaging_consent": False, "channel": "none"}
+            return {
+                "client_id": row["client_id"],
+                "messaging_consent": bool(row["messaging_consent"]),
+                "channel": row["channel"],
+                "updated_at": row["updated_at"],
+            }
+
+    def set_client_consent(
+        self,
+        agent_id: str,
+        client_id: str,
+        messaging_consent: bool,
+        channel: str = "whatsapp",
+    ) -> Optional[Dict[str, Any]]:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            client_row = conn.execute(
+                "SELECT client_id FROM clients WHERE agent_id = ? AND UPPER(client_id) = UPPER(?) LIMIT 1",
+                (agent_id, client_id.strip()),
+            ).fetchone()
+            if not client_row:
+                return None
+            resolved_id = client_row["client_id"]
+            conn.execute(
+                """
+                INSERT INTO consent (client_id, agent_id, messaging_consent, channel, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(client_id) DO UPDATE SET
+                    messaging_consent = excluded.messaging_consent,
+                    channel = excluded.channel,
+                    updated_at = excluded.updated_at
+                """,
+                (resolved_id, agent_id, 1 if messaging_consent else 0, channel.strip().lower(), now_iso),
+            )
+            return {
+                "client_id": resolved_id,
+                "messaging_consent": messaging_consent,
+                "channel": channel.strip().lower(),
+                "updated_at": now_iso,
+            }
 
 
 def load_m4_repository(settings: Settings) -> M4DatabaseProtocol:
