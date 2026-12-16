@@ -12,6 +12,11 @@
 
 import { VOICE_ERROR_CODES, VoiceError } from './errors.js';
 import {
+  isMixedIndicAndEnglish,
+  selectMixedScriptAlternative,
+  suggestMixedScriptNormalization,
+} from './codeSwitch.js';
+import {
   SUPPORTED_LANGUAGES,
   normalizeLanguageTag,
   resolveLanguageConfig,
@@ -102,6 +107,10 @@ export {
   resolveLanguageConfig,
   normalizeLanguageTag,
   toShortLanguageCode,
+  // Code-switching helpers (mixed-script alternatives & opt-in loanword suggestions)
+  isMixedIndicAndEnglish,
+  selectMixedScriptAlternative,
+  suggestMixedScriptNormalization,
   // Errors
   VoiceError,
   VOICE_ERROR_CODES,

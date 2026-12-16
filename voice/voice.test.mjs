@@ -8,14 +8,17 @@ import {
   VoiceError,
   createTranscriptState,
   getVoiceCapabilities,
+  isMixedIndicAndEnglish,
   listen,
   listenDetailed,
   normalizeLanguageTag,
   selectClosestVoice,
+  selectMixedScriptAlternative,
   speak,
   speakDetailed,
   stopListening,
   stopSpeaking,
+  suggestMixedScriptNormalization,
   toShortLanguageCode,
 } from './index.js';
 
@@ -619,4 +622,145 @@ test('STT stop() fallback timeout settles cleanly when browser never fires onend
   // Late onend after fallback settlement must be a safe no-op.
   capturedRec?.onend?.();
   assert.equal(stt.isListening(), false);
+});
+
+test('STT sets maxAlternatives to 5 by default, respects options, and prefers valid mixed-script alternatives', async () => {
+  const { MockSpeechRecognition, instances } = createMockSpeechRecognitionFactory({
+    onStart(rec) {
+      rec.onstart?.();
+      rec.onresult?.({
+        results: [
+          Object.assign(
+            [
+              { transcript: 'ரவி குமார் அக்கவுண்ட் பேலன்ஸ் 5000', confidence: 0.9 },
+              { transcript: 'ரவி குமார் account balance 5000', confidence: 0.86 },
+            ],
+            { isFinal: true, length: 2 }
+          ),
+        ],
+      });
+      rec.onend?.();
+    },
+  });
+
+  await withMockGlobals(
+    {
+      SpeechRecognition: MockSpeechRecognition,
+      navigator: {},
+    },
+    async () => {
+      const detailed = await listenDetailed('ta-IN');
+      assert.equal(instances[0].maxAlternatives, 5);
+      assert.equal(detailed.ok, true);
+      assert.equal(detailed.alternativeSelected, true);
+      assert.equal(detailed.transcript, 'ரவி குமார் account balance 5000');
+      assert.equal(detailed.rawTranscript, 'ரவி குமார் அக்கவுண்ட் பேலன்ஸ் 5000');
+      assert.equal(detailed.normalizedApplied, false);
+
+      const customTranscript = await listen('ta', { maxAlternatives: 3, preferMixedScriptAlternative: false });
+      assert.equal(instances[1].maxAlternatives, 3);
+      assert.equal(customTranscript, 'ரவி குமார் அக்கவுண்ட் பேலன்ஸ் 5000');
+    }
+  );
+});
+
+test('selectMixedScriptAlternative rejects truncated, low-confidence, or number-altered alternatives', () => {
+  const numberMismatch = Object.assign(
+    [
+      { transcript: 'ரவி குமார் பேலன்ஸ் 5000', confidence: 0.9 },
+      { transcript: 'ரவி குமார் balance 500', confidence: 0.88 },
+    ],
+    { isFinal: true, length: 2 }
+  );
+  assert.equal(selectMixedScriptAlternative(numberMismatch, 'ta-IN').alternativeSelected, false);
+
+  const lowConfidence = Object.assign(
+    [
+      { transcript: 'ரவி குமார் பேலன்ஸ் 5000', confidence: 0.92 },
+      { transcript: 'ரவி குமார் balance 5000', confidence: 0.6 },
+    ],
+    { isFinal: true, length: 2 }
+  );
+  assert.equal(selectMixedScriptAlternative(lowConfidence, 'ta-IN').alternativeSelected, false);
+
+  const truncated = Object.assign(
+    [
+      { transcript: 'ரவி குமார் கஸ்டமர் அக்கவுண்ட் பேலன்ஸ் சொல்லுங்கள்', confidence: 0.9 },
+      { transcript: 'account', confidence: 0.88 },
+    ],
+    { isFinal: true, length: 2 }
+  );
+  assert.equal(selectMixedScriptAlternative(truncated, 'ta-IN').alternativeSelected, false);
+  assert.equal(isMixedIndicAndEnglish('ரவி account', 'ta-IN'), true);
+});
+
+test('STT does not silently normalize by default and supports opt-in normalization while preserving rawTranscript', async () => {
+  const { MockSpeechRecognition } = createMockSpeechRecognitionFactory({
+    onStart(rec) {
+      rec.onstart?.();
+      rec.onresult?.({
+        results: [
+          Object.assign(
+            [{ transcript: 'கஸ்டமர் அக்கவுண்ட் பேலன்ஸ் டிரான்சாக்ஷன்', confidence: 0.93 }],
+            { isFinal: true, length: 1 }
+          ),
+        ],
+      });
+      rec.onend?.();
+    },
+  });
+
+  await withMockGlobals(
+    {
+      SpeechRecognition: MockSpeechRecognition,
+      navigator: {},
+    },
+    async () => {
+      // Default: no silent normalization; suggestion returned separately
+      const defaultRes = await listenDetailed('ta-IN');
+      assert.equal(defaultRes.transcript, 'கஸ்டமர் அக்கவுண்ட் பேலன்ஸ் டிரான்சாக்ஷன்');
+      assert.equal(defaultRes.rawTranscript, 'கஸ்டமர் அக்கவுண்ட் பேலன்ஸ் டிரான்சாக்ஷன்');
+      assert.equal(defaultRes.suggestedTranscript, 'customer account balance transaction');
+      assert.equal(defaultRes.hasSuggestions, true);
+      assert.equal(defaultRes.normalizedApplied, false);
+      assert.equal(defaultRes.suggestions.length, 4);
+
+      // Opt-in: applies exact financial term normalization while keeping rawTranscript untouched
+      const optInRes = await listenDetailed('ta-IN', { normalizeCodeSwitch: true });
+      assert.equal(optInRes.transcript, 'customer account balance transaction');
+      assert.equal(optInRes.rawTranscript, 'கஸ்டமர் அக்கவுண்ட் பேலன்ஸ் டிரான்சாக்ஷன்');
+      assert.equal(optInRes.normalizedApplied, true);
+    }
+  );
+});
+
+test('suggestMixedScriptNormalization never alters names, places, account numbers, amounts, dates, or financial IDs', () => {
+  const tamilQuery =
+    'ரவி குமார் மெட்சல் C001 SIP001 அக்கவுண்ட் 123456789012 பேலன்ஸ் ₹5,000 தேதி 10 January 2027 கஸ்டமர் டிரான்சாக்ஷன்';
+  const tamilResult = suggestMixedScriptNormalization(tamilQuery, 'ta-IN');
+  assert.equal(
+    tamilResult.suggestedTranscript,
+    'ரவி குமார் மெட்சல் C001 SIP001 account 123456789012 balance ₹5,000 தேதி 10 January 2027 customer transaction'
+  );
+
+  const teluguQuery =
+    'రవి కుమార్ మెడ్చల్ POL003 అకౌంట్ 9876543210 బ్యాలెన్స్ ₹12,000 ప్రీమియం 2027-01-15';
+  const teluguResult = suggestMixedScriptNormalization(teluguQuery, 'te-IN');
+  assert.equal(
+    teluguResult.suggestedTranscript,
+    'రవి కుమార్ మెడ్చల్ POL003 account 9876543210 balance ₹12,000 premium 2027-01-15'
+  );
+
+  const hindiQuery =
+    'फ़ातिमा मेडचल AC102030 कस्टमर पॉलिसी प्रीमियम ₹12,000 ट्रांज़ैक्शन 15/01/2027';
+  const hindiResult = suggestMixedScriptNormalization(hindiQuery, 'hi-IN');
+  assert.equal(
+    hindiResult.suggestedTranscript,
+    'फ़ातिमा मेडचल AC102030 customer policy premium ₹12,000 transaction 15/01/2027'
+  );
+
+  // Boundary guard: substrings inside larger native/inflected tokens must not be falsely replaced
+  const boundaryCheck = suggestMixedScriptNormalization('கஸ்டமர்ஸ்அல்லாத அக்கவுண்டில்', 'ta-IN');
+  assert.equal(boundaryCheck.hasChanges, false);
+  assert.equal(boundaryCheck.suggestedTranscript, 'கஸ்டமர்ஸ்அல்லாத அக்கவுண்டில்');
 });

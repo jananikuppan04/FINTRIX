@@ -16,6 +16,9 @@ import {
   speakDetailed,
   getVoiceCapabilities,
   createTranscriptState,
+  isMixedIndicAndEnglish,
+  selectMixedScriptAlternative,
+  suggestMixedScriptNormalization,
   SUPPORTED_LANGUAGES,
   normalizeLanguageTag,
   toShortLanguageCode,
@@ -63,6 +66,9 @@ import {
     - `onError?: (error: VoiceError) => void`
     - `interimResults?: boolean` *(default `true`)*
     - `continuous?: boolean` *(default `false`)*
+    - `maxAlternatives?: number` *(default `5`, falls back to `1` if unsupported)*
+    - `preferMixedScriptAlternative?: boolean` *(default `true`, inspects recognizer alternatives for valid mixed Indic + Latin script)*
+    - `normalizeCodeSwitch?: boolean` *(default `false` — never silently rewrites transcripts unless explicitly opted in)*
     - `signal?: AbortSignal`
   - `}`
 - **Returns:** `Promise<string>` — resolves with the trimmed recognized transcript.
@@ -86,7 +92,9 @@ import {
 - **Returns:** `boolean` — `true` if active/queued speech playback was cancelled, `false` if idle.
 
 ### Supporting Detailed Wrappers
-- `listenDetailed(language, options?)` → `Promise<{ ok: boolean, transcript: string, languageTag: string | null, needsReview: boolean, autoSubmitted: false, fallbackToText: boolean, error: VoiceError | null }>`
+- `listenDetailed(language, options?)` → `Promise<{ ok: boolean, transcript: string, rawTranscript: string, suggestedTranscript: string, suggestions: Array<{ from: string, to: string, index: number }>, hasSuggestions: boolean, alternativeSelected: boolean, normalizedApplied: boolean, languageTag: string | null, needsReview: boolean, autoSubmitted: false, fallbackToText: boolean, error: VoiceError | null }>`
+  - `rawTranscript` always preserves the exact `result[0]` browser recognizer output.
+  - `suggestedTranscript` offers conservative, opt-in financial term suggestions (e.g. `"கஸ்டமர்"` → `"customer"`) without modifying names, places, amounts, dates, or account IDs, so M2 can display an explicit **"Apply Suggestion"** button instead of silently rewriting user speech.
 - `speakDetailed(text, language, options?)` → `Promise<{ possible: boolean, completed: boolean, stopped: boolean, languageTag: string | null, voiceName: string | null, voiceLang: string | null, keepTextVisible: true, error: VoiceError | null }>`
 - `getVoiceCapabilities()` → `Promise<{ sttSupported, ttsSupported, microphonePermission, voiceCount, languages }>`
 
@@ -237,3 +245,11 @@ export function VoiceAssistantPanel({ onSubmitQuestion, latestReply }) {
 3. **Clarification flows (`decision === "clarify"`):** When the user selects a town (e.g., Medchal vs. Warangal), follow `ARCHITECTURE.md` by expanding the submitted query without losing the original question.
 4. **Missing regional TTS voice (`VOICE_UNAVAILABLE`):** `speak()` returns `false`; keep the answer card, evidence badges, and draft preview fully visible.
 5. **Cleanup on unmount / language switch:** Call `stopListening()` and `stopSpeaking()` both when the assistant component unmounts (or the user navigates away) and inside the language selector `onChange` handler so stale recognition or playback in the previous language is stopped cleanly.
+
+---
+
+## 6. Code-Switching Limitations & Future M3 Backend Requirements
+
+- **Browser Web Speech API Limitation:** `SpeechRecognition.lang` accepts only one locale (`ta-IN`, `te-IN`, or `hi-IN`) per session. Chrome/Edge frequently transcribe embedded English words (`customer`, `account`, `balance`, `transaction`) in Tamil/Telugu/Devanagari script, and Android Chrome may ignore `maxAlternatives > 1`.
+- **Current M5 Scope:** `voice/` prefers valid mixed-script recognizer alternatives when returned by `maxAlternatives` (`5`), preserves `rawTranscript`, and surfaces conservative opt-in financial term suggestions (`suggestMixedScriptNormalization`) for explicit user confirmation. It does **not** guarantee open-vocabulary mixed-script transcription in browser-only mode.
+- **Future M3 Backend Integration Requirement (Not Yet Implemented):** True open-vocabulary Tamil-English, Telugu-English, and Hindi-English code-switching requires capturing raw microphone audio (`MediaRecorder`) in `voice/` and streaming/posting it to an M3 FastAPI proxy endpoint (e.g. `POST /api/voice/transcribe`) backed by a code-mix-capable ASR service (such as **Sarvam AI `Saaras`**, **AI4Bharat `IndicWhisper`**, or **Google Cloud STT v2**) so API keys remain server-only per `ARCHITECTURE.md`.

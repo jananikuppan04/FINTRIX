@@ -7,6 +7,7 @@
 
 import { VOICE_ERROR_CODES, VoiceError } from './errors.js';
 import { normalizeLanguageTag } from './languages.js';
+import { selectMixedScriptAlternative, suggestMixedScriptNormalization } from './codeSwitch.js';
 
 /**
  * @param {typeof globalThis} [env]
@@ -108,29 +109,71 @@ export function mapRecognitionError(nativeError, languageTag) {
 /**
  * Extract combined final and interim transcripts from a SpeechRecognitionResultList.
  * Iterating from index 0 avoids duplicated segments on mobile Chrome.
+ * Preserves exact `result[0]` raw transcripts alongside mixed-script alternatives.
  *
  * @param {ArrayLike<any>} results
- * @returns {{ finalTranscript: string, interimTranscript: string, combinedTranscript: string }}
+ * @param {object} [options]
+ * @param {string} [options.languageTag]
+ * @param {boolean} [options.preferMixedScriptAlternative]
+ * @returns {{
+ *   finalTranscript: string,
+ *   interimTranscript: string,
+ *   combinedTranscript: string,
+ *   rawFinalTranscript: string,
+ *   rawInterimTranscript: string,
+ *   rawCombinedTranscript: string,
+ *   alternativeSelected: boolean
+ * }}
  */
-export function extractTranscriptFromResults(results) {
+export function extractTranscriptFromResults(results, options = {}) {
   if (!results || typeof results.length !== 'number') {
-    return { finalTranscript: '', interimTranscript: '', combinedTranscript: '' };
+    return {
+      finalTranscript: '',
+      interimTranscript: '',
+      combinedTranscript: '',
+      rawFinalTranscript: '',
+      rawInterimTranscript: '',
+      rawCombinedTranscript: '',
+      alternativeSelected: false,
+    };
   }
+
+  const languageTag = options.languageTag || '';
+  const preferMixed = options.preferMixedScriptAlternative !== false;
 
   const finalParts = [];
   const interimParts = [];
+  const rawFinalParts = [];
+  const rawInterimParts = [];
+  let alternativeSelected = false;
 
   for (let i = 0; i < results.length; i += 1) {
     const result = results[i];
-    const alternative = result && result[0];
-    const text = typeof alternative?.transcript === 'string' ? alternative.transcript.trim() : '';
-    if (!text) {
-      continue;
+    const rawText = typeof result?.[0]?.transcript === 'string' ? result[0].transcript.trim() : '';
+    let selectedText = rawText;
+
+    if (preferMixed && languageTag && result && typeof result.length === 'number' && result.length > 1) {
+      const choice = selectMixedScriptAlternative(result, languageTag);
+      selectedText = choice.transcript;
+      if (choice.alternativeSelected) {
+        alternativeSelected = true;
+      }
     }
-    if (result.isFinal) {
-      finalParts.push(text);
+
+    if (result?.isFinal) {
+      if (selectedText) {
+        finalParts.push(selectedText);
+      }
+      if (rawText) {
+        rawFinalParts.push(rawText);
+      }
     } else {
-      interimParts.push(text);
+      if (selectedText) {
+        interimParts.push(selectedText);
+      }
+      if (rawText) {
+        rawInterimParts.push(rawText);
+      }
     }
   }
 
@@ -138,7 +181,19 @@ export function extractTranscriptFromResults(results) {
   const interimTranscript = interimParts.join(' ').trim();
   const combinedTranscript = [finalTranscript, interimTranscript].filter(Boolean).join(' ').trim();
 
-  return { finalTranscript, interimTranscript, combinedTranscript };
+  const rawFinalTranscript = rawFinalParts.join(' ').trim();
+  const rawInterimTranscript = rawInterimParts.join(' ').trim();
+  const rawCombinedTranscript = [rawFinalTranscript, rawInterimTranscript].filter(Boolean).join(' ').trim();
+
+  return {
+    finalTranscript,
+    interimTranscript,
+    combinedTranscript,
+    rawFinalTranscript,
+    rawInterimTranscript,
+    rawCombinedTranscript,
+    alternativeSelected,
+  };
 }
 
 /**
@@ -174,6 +229,17 @@ export class BrowserSpeechToText {
    * @param {(error: VoiceError) => void} [options.onError]
    * @param {boolean} [options.interimResults]
    * @param {boolean} [options.continuous]
+   * @param {number} [options.maxAlternatives]
+   * @param {boolean} [options.preferMixedScriptAlternative]
+   * @param {boolean} [options.normalizeCodeSwitch]
+   * @param {(details: {
+   *   transcript: string,
+   *   rawTranscript: string,
+   *   suggestedTranscript: string,
+   *   suggestions: Array<{ from: string, to: string, index: number }>,
+   *   alternativeSelected: boolean,
+   *   normalizedApplied: boolean
+   * }) => void} [options.onResultDetails]
    * @param {number} [options.stopTimeoutMs]
    * @param {AbortSignal} [options.signal]
    * @returns {Promise<string>}
@@ -221,6 +287,12 @@ export class BrowserSpeechToText {
       typeof options.stopTimeoutMs === 'number' && options.stopTimeoutMs >= 0
         ? options.stopTimeoutMs
         : 800;
+    const requestedMaxAlternatives =
+      typeof options.maxAlternatives === 'number' && Number.isFinite(options.maxAlternatives) && options.maxAlternatives >= 1
+        ? Math.floor(options.maxAlternatives)
+        : 5;
+    const preferMixedScriptAlternative = options.preferMixedScriptAlternative !== false;
+    const normalizeCodeSwitch = options.normalizeCodeSwitch === true;
 
     return new Promise((resolve, reject) => {
       const session = {
@@ -228,6 +300,9 @@ export class BrowserSpeechToText {
         languageTag,
         finalTranscript: '',
         latestInterimTranscript: '',
+        rawFinalTranscript: '',
+        rawLatestInterimTranscript: '',
+        alternativeSelected: false,
         stopRequested: false,
         cancelRequested: false,
         settled: false,
@@ -240,6 +315,28 @@ export class BrowserSpeechToText {
 
       // Lock immediately before any async permission check to prevent concurrent listen() calls.
       this.activeSession = session;
+
+      const buildCompletedOutput = (selectedText) => {
+        const rawText = (
+          session.rawFinalTranscript ||
+          (session.stopRequested ? session.rawLatestInterimTranscript : '') ||
+          selectedText
+        ).trim();
+        const suggestionResult = suggestMixedScriptNormalization(selectedText, languageTag);
+        const finalOutput =
+          normalizeCodeSwitch && suggestionResult.hasChanges
+            ? suggestionResult.suggestedTranscript
+            : selectedText;
+
+        return {
+          transcript: finalOutput,
+          rawTranscript: rawText,
+          suggestedTranscript: suggestionResult.suggestedTranscript,
+          suggestions: suggestionResult.suggestions,
+          alternativeSelected: session.alternativeSelected,
+          normalizedApplied: Boolean(normalizeCodeSwitch && suggestionResult.hasChanges),
+        };
+      };
 
       const finish = (err, transcript) => {
         if (session.settled) {
@@ -262,8 +359,10 @@ export class BrowserSpeechToText {
           return;
         }
 
+        const details = buildCompletedOutput(transcript);
+        options.onResultDetails?.(details);
         options.onStateChange?.('stopped');
-        resolve(transcript);
+        resolve(details.transcript);
       };
 
       const settleStopFallback = () => {
@@ -358,7 +457,11 @@ export class BrowserSpeechToText {
           recognition.lang = languageTag;
           recognition.interimResults = options.interimResults ?? true;
           recognition.continuous = options.continuous ?? false;
-          recognition.maxAlternatives = 1;
+          try {
+            recognition.maxAlternatives = requestedMaxAlternatives;
+          } catch {
+            recognition.maxAlternatives = 1;
+          }
 
           recognition.onstart = () => {
             if (!session.settled) {
@@ -370,18 +473,24 @@ export class BrowserSpeechToText {
             if (session.settled) {
               return;
             }
-            const { finalTranscript, interimTranscript, combinedTranscript } = extractTranscriptFromResults(
-              event?.results
-            );
+            const extracted = extractTranscriptFromResults(event?.results, {
+              languageTag,
+              preferMixedScriptAlternative,
+            });
             const previousFinal = session.finalTranscript;
-            session.finalTranscript = finalTranscript;
-            session.latestInterimTranscript = interimTranscript;
-
-            if (interimTranscript || combinedTranscript) {
-              options.onInterimResult?.(interimTranscript, combinedTranscript);
+            session.finalTranscript = extracted.finalTranscript;
+            session.latestInterimTranscript = extracted.interimTranscript;
+            session.rawFinalTranscript = extracted.rawFinalTranscript;
+            session.rawLatestInterimTranscript = extracted.rawInterimTranscript;
+            if (extracted.alternativeSelected) {
+              session.alternativeSelected = true;
             }
-            if (finalTranscript && finalTranscript !== previousFinal) {
-              options.onFinalResult?.(finalTranscript);
+
+            if (extracted.interimTranscript || extracted.combinedTranscript) {
+              options.onInterimResult?.(extracted.interimTranscript, extracted.combinedTranscript);
+            }
+            if (extracted.finalTranscript && extracted.finalTranscript !== previousFinal) {
+              options.onFinalResult?.(extracted.finalTranscript);
             }
           };
 
@@ -552,19 +661,50 @@ export function stopListening() {
 }
 
 /**
- * Non-throwing wrapper around `listen` for UI components that prefer result objects.
+ * Non-throwing wrapper around `listen` for UI components that need raw recognizer
+ * output, mixed-script suggestions, and structured error/fallback metadata.
  *
  * @param {string} language
  * @param {Parameters<BrowserSpeechToText['listen']>[1]} [options]
- * @returns {Promise<{ok: boolean, transcript: string, languageTag: string | null, needsReview: boolean, autoSubmitted: false, fallbackToText: boolean, error: VoiceError | null}>}
+ * @returns {Promise<{
+ *   ok: boolean,
+ *   transcript: string,
+ *   rawTranscript: string,
+ *   suggestedTranscript: string,
+ *   suggestions: Array<{ from: string, to: string, index: number }>,
+ *   hasSuggestions: boolean,
+ *   alternativeSelected: boolean,
+ *   normalizedApplied: boolean,
+ *   languageTag: string | null,
+ *   needsReview: boolean,
+ *   autoSubmitted: false,
+ *   fallbackToText: boolean,
+ *   error: VoiceError | null
+ * }>}
  */
 export async function listenDetailed(language, options = {}) {
   const languageTag = normalizeLanguageTag(language);
+  let capturedDetails = null;
   try {
-    const transcript = await listen(language, options);
+    const transcript = await listen(language, {
+      ...options,
+      onResultDetails: (details) => {
+        capturedDetails = details;
+        options.onResultDetails?.(details);
+      },
+    });
+    const rawTranscript = capturedDetails?.rawTranscript ?? transcript;
+    const suggestedTranscript = capturedDetails?.suggestedTranscript ?? transcript;
+    const suggestions = capturedDetails?.suggestions ?? [];
     return {
       ok: true,
       transcript,
+      rawTranscript,
+      suggestedTranscript,
+      suggestions,
+      hasSuggestions: suggestions.length > 0,
+      alternativeSelected: Boolean(capturedDetails?.alternativeSelected),
+      normalizedApplied: Boolean(capturedDetails?.normalizedApplied),
       languageTag,
       needsReview: true,
       autoSubmitted: false,
@@ -579,6 +719,12 @@ export async function listenDetailed(language, options = {}) {
     return {
       ok: false,
       transcript: '',
+      rawTranscript: '',
+      suggestedTranscript: '',
+      suggestions: [],
+      hasSuggestions: false,
+      alternativeSelected: false,
+      normalizedApplied: false,
       languageTag,
       needsReview: false,
       autoSubmitted: false,

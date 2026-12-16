@@ -2,7 +2,7 @@ import {
   SUPPORTED_LANGUAGES,
   createTranscriptState,
   getVoiceCapabilities,
-  listen,
+  listenDetailed,
   speakDetailed,
   stopListening,
   stopSpeaking,
@@ -25,6 +25,12 @@ const startListenBtn = document.getElementById('start-listen-btn');
 const stopListenBtn = document.getElementById('stop-listen-btn');
 const clearInputBtn = document.getElementById('clear-input-btn');
 const interimBox = document.getElementById('interim-box');
+const rawOutputCard = document.getElementById('raw-output-card');
+const rawTranscriptBox = document.getElementById('raw-transcript-box');
+const suggestionCard = document.getElementById('suggestion-card');
+const suggestedTranscriptBox = document.getElementById('suggested-transcript-box');
+const suggestionMeta = document.getElementById('suggestion-meta');
+const applySuggestionBtn = document.getElementById('apply-suggestion-btn');
 const transcriptInput = document.getElementById('transcript-input');
 const submitQuestionBtn = document.getElementById('submit-question-btn');
 const sttStatus = document.getElementById('stt-status');
@@ -39,6 +45,7 @@ const ttsStatus = document.getElementById('tts-status');
 const eventLog = document.getElementById('event-log');
 
 const draftState = createTranscriptState('');
+let pendingSuggestion = '';
 
 function logEvent(message) {
   const time = new Date().toLocaleTimeString();
@@ -103,46 +110,82 @@ loadSampleBtn.addEventListener('click', loadSampleReply);
 clearInputBtn.addEventListener('click', () => {
   transcriptInput.value = '';
   draftState.setTypedText('');
+  pendingSuggestion = '';
+  rawOutputCard.hidden = true;
+  suggestionCard.hidden = true;
   interimBox.textContent = 'Live interim transcript will appear here while speaking...';
   submittedPreview.hidden = true;
+});
+
+applySuggestionBtn.addEventListener('click', () => {
+  if (!pendingSuggestion) {
+    return;
+  }
+  const next = draftState.applyVoiceTranscript(pendingSuggestion);
+  transcriptInput.value = next.text;
+  setStatus(sttStatus, 'Applied mixed-script suggestion. Review/edit before submitting.', 'ok');
+  logEvent(`User applied mixed-script suggestion: "${pendingSuggestion}"`);
 });
 
 startListenBtn.addEventListener('click', async () => {
   const language = languageSelect.value;
   startListenBtn.disabled = true;
   stopListenBtn.disabled = false;
+  pendingSuggestion = '';
+  rawOutputCard.hidden = true;
+  suggestionCard.hidden = true;
   interimBox.textContent = 'Listening...';
   setStatus(sttStatus, `Listening in ${language}...`);
-  logEvent(`Started listening (${language}).`);
+  logEvent(`Started listening (${language}, maxAlternatives=5).`);
 
-  try {
-    const transcript = await listen(language, {
-      interimResults: true,
-      onStateChange: (state) => {
-        if (state === 'listening') {
-          setStatus(sttStatus, `Microphone active (${language}). Speak now...`, 'ok');
-        }
-      },
-      onInterimResult: (interim, combined) => {
-        draftState.applyInterim(interim);
-        interimBox.textContent = combined ? `Interim: ${combined}` : 'Listening...';
-      },
-    });
+  const result = await listenDetailed(language, {
+    interimResults: true,
+    maxAlternatives: 5,
+    preferMixedScriptAlternative: true,
+    normalizeCodeSwitch: false,
+    onStateChange: (state) => {
+      if (state === 'listening') {
+        setStatus(sttStatus, `Microphone active (${language}). Speak now...`, 'ok');
+      }
+    },
+    onInterimResult: (interim, combined) => {
+      draftState.applyInterim(interim);
+      interimBox.textContent = combined ? `Interim: ${combined}` : 'Listening...';
+    },
+  });
 
-    const next = draftState.applyVoiceTranscript(transcript);
+  startListenBtn.disabled = false;
+  stopListenBtn.disabled = true;
+
+  if (result.ok) {
+    const next = draftState.applyVoiceTranscript(result.transcript);
     transcriptInput.value = next.text;
+    rawOutputCard.hidden = false;
+    rawTranscriptBox.textContent = result.alternativeSelected
+      ? `${result.rawTranscript} (mixed-script alternative chosen from maxAlternatives)`
+      : result.rawTranscript;
+
+    if (result.hasSuggestions) {
+      pendingSuggestion = result.suggestedTranscript;
+      suggestionCard.hidden = false;
+      suggestedTranscriptBox.textContent = result.suggestedTranscript;
+      const changes = result.suggestions.map((s) => `${s.from} -> ${s.to}`).join(', ');
+      suggestionMeta.textContent = `Suggested financial terms: ${changes}`;
+    } else {
+      suggestionCard.hidden = true;
+    }
+
     interimBox.textContent = 'Transcript captured below. Review/edit before submitting.';
     setStatus(sttStatus, `Recognized (${language}). Please review/edit before confirming.`, 'ok');
-    logEvent(`STT resolved (${language}): "${transcript}"`);
-  } catch (error) {
-    const preserved = draftState.preserveOnVoiceFailure(error);
+    logEvent(
+      `STT resolved (${language}) raw="${result.rawTranscript}" selected="${result.transcript}" suggested="${result.suggestedTranscript}"`
+    );
+  } else {
+    const preserved = draftState.preserveOnVoiceFailure(result.error);
     transcriptInput.value = preserved.text;
     interimBox.textContent = 'Voice capture did not produce text. Typed input remains active.';
-    setStatus(sttStatus, `${error.code}: ${error.message}`, 'err');
-    logEvent(`STT error [${error.code}]: ${error.message}`);
-  } finally {
-    startListenBtn.disabled = false;
-    stopListenBtn.disabled = true;
+    setStatus(sttStatus, `${result.error.code}: ${result.error.message}`, 'err');
+    logEvent(`STT error [${result.error.code}]: ${result.error.message}`);
   }
 });
 

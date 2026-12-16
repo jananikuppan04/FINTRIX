@@ -177,6 +177,18 @@
           <button id="clear-input-btn" class="secondary" type="button">Clear Input</button>
         </div>
         <div id="interim-box" class="interim">Live interim transcript will appear here while speaking...</div>
+        <div class="answer-box" id="raw-output-card" hidden>
+          <strong>Raw Recognizer Output (<code>result[0]</code>):</strong>
+          <div id="raw-transcript-box" style="margin-top: 4px; color: var(--muted)"></div>
+        </div>
+        <div class="answer-box" id="suggestion-card" hidden>
+          <strong>Suggested Mixed-Script Output (Optional):</strong>
+          <div id="suggested-transcript-box" style="margin-top: 4px"></div>
+          <div id="suggestion-meta" style="margin-top: 4px; font-size: 0.85rem; color: var(--muted)"></div>
+          <div class="row" style="margin-top: 8px">
+            <button id="apply-suggestion-btn" class="secondary" type="button">Apply Suggested Mixed-Script</button>
+          </div>
+        </div>
         <label for="transcript-input"><strong>Editable Question (Typed Fallback Always Enabled):</strong></label>
         <textarea
           id="transcript-input"
