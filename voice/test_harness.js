@@ -12,7 +12,7 @@ import {
   stopRecording,
   stopSpeaking,
   toShortLanguageCode,
-} from './index.js';
+} from './index.js?v=20261217-1';
 
 const SAMPLE_REPLIES = {
   en: 'Ravi Kumar’s monthly SIP is ₹5,000. The next instalment is due on 10 January 2027.',
@@ -83,45 +83,62 @@ function loadSampleReply() {
 }
 
 async function refreshCapabilities() {
-  const [caps, audioCaps] = await Promise.all([getVoiceCapabilities(), getAudioCaptureCapabilities()]);
-  const secureHint = window.isSecureContext
-    ? 'Secure context: OK'
-    : 'Non-secure origin: microphone/Web Speech API requires HTTPS or localhost';
-  setStatus(
-    capsSummary,
-    `STT: ${caps.sttSupported ? 'Supported' : 'Unsupported'} | TTS: ${
-      caps.ttsSupported ? 'Supported' : 'Unsupported'
-    } | Mic Permission: ${caps.microphonePermission} | Voices found: ${caps.voiceCount} | ${secureHint}`,
-    caps.sttSupported ? 'ok' : 'warn'
-  );
-
-  const mimeList = audioCaps.supportedMimeTypes.length > 0
-    ? audioCaps.supportedMimeTypes.join(', ')
-    : 'None reported via isTypeSupported()';
-  setStatus(
-    audioCapsSummary,
-    `MediaRecorder: ${audioCaps.supported ? 'Supported' : 'Unsupported'} | Preferred MIME: ${
-      audioCaps.preferredMimeType || 'browser default'
-    } | Supported MIMEs: ${mimeList}`,
-    audioCaps.supported ? 'ok' : 'warn'
-  );
-
-  capsTableBody.innerHTML = '';
-  for (const lang of Object.values(SUPPORTED_LANGUAGES)) {
-    const info = caps.languages[lang.shortCode];
-    const row = document.createElement('tr');
-    const ttsLabel = info.ttsVoiceAvailable
-      ? `${info.matchedVoiceName} (${info.matchedVoiceLang})`
-      : 'Unavailable on this device';
-    row.innerHTML = `
-      <td>${lang.label}</td>
-      <td><code>${lang.bcp47}</code></td>
-      <td>${info.sttAvailableInBrowser ? 'API present' : 'Unsupported'}</td>
-      <td>${ttsLabel}</td>
-    `;
-    capsTableBody.appendChild(row);
+  try {
+    const audioCaps = await getAudioCaptureCapabilities();
+    const mimeList = audioCaps.supportedMimeTypes.length > 0
+      ? audioCaps.supportedMimeTypes.join(', ')
+      : 'None reported via isTypeSupported()';
+    setStatus(
+      audioCapsSummary,
+      `MediaRecorder: ${audioCaps.supported ? 'Supported' : 'Unsupported'} | Mic Permission: ${
+        audioCaps.microphonePermission
+      } | Preferred MIME: ${audioCaps.preferredMimeType || 'browser default'} | Supported MIMEs: ${mimeList}`,
+      audioCaps.supported ? 'ok' : 'warn'
+    );
+    startRecordBtn.disabled = !audioCaps.supported;
+    logEvent(
+      `Audio capture capabilities: supported=${audioCaps.supported}, preferred=${
+        audioCaps.preferredMimeType || 'none'
+      }, mimes=[${mimeList}].`
+    );
+  } catch (err) {
+    setStatus(audioCapsSummary, `Audio capability check failed: ${err?.message || err}`, 'err');
+    logEvent(`Audio capability check error: ${err?.message || err}`);
   }
-  logEvent(`Capabilities refreshed (${caps.voiceCount} voices, permission=${caps.microphonePermission}).`);
+
+  try {
+    const caps = await getVoiceCapabilities();
+    const secureHint = window.isSecureContext
+      ? 'Secure context: OK'
+      : 'Non-secure origin: microphone/Web Speech API requires HTTPS or localhost';
+    setStatus(
+      capsSummary,
+      `STT: ${caps.sttSupported ? 'Supported' : 'Unsupported'} | TTS: ${
+        caps.ttsSupported ? 'Supported' : 'Unsupported'
+      } | Mic Permission: ${caps.microphonePermission} | Voices found: ${caps.voiceCount} | ${secureHint}`,
+      caps.sttSupported ? 'ok' : 'warn'
+    );
+
+    capsTableBody.innerHTML = '';
+    for (const lang of Object.values(SUPPORTED_LANGUAGES)) {
+      const info = caps.languages[lang.shortCode];
+      const row = document.createElement('tr');
+      const ttsLabel = info.ttsVoiceAvailable
+        ? `${info.matchedVoiceName} (${info.matchedVoiceLang})`
+        : 'Unavailable on this device';
+      row.innerHTML = `
+        <td>${lang.label}</td>
+        <td><code>${lang.bcp47}</code></td>
+        <td>${info.sttAvailableInBrowser ? 'API present' : 'Unsupported'}</td>
+        <td>${ttsLabel}</td>
+      `;
+      capsTableBody.appendChild(row);
+    }
+    logEvent(`Capabilities refreshed (${caps.voiceCount} voices, permission=${caps.microphonePermission}).`);
+  } catch (err) {
+    setStatus(capsSummary, `Voice capability check failed: ${err?.message || err}`, 'err');
+    logEvent(`Voice capability check error: ${err?.message || err}`);
+  }
 }
 
 transcriptInput.addEventListener('input', () => {
@@ -336,9 +353,18 @@ cancelRecordBtn.addEventListener('click', () => {
   logEvent(`cancelRecording() called -> ${cancelled}`);
 });
 
+window.addEventListener('error', (event) => {
+  logEvent(`Window error: ${event?.message || 'Unknown error'}`);
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  logEvent(`Unhandled promise rejection: ${event?.reason?.message || event?.reason || 'Unknown reason'}`);
+});
+
 window.addEventListener('beforeunload', () => {
   revokeLastAudioUrl();
 });
 
+window.__FINTRIX_HARNESS_READY__ = true;
 loadSampleReply();
 refreshCapabilities();

@@ -1061,3 +1061,44 @@ test('Audio capture prevents concurrent sessions, cleans up late getUserMedia on
   assert.equal(stalledEnv.createdStreams[0].tracks[0].stopped, true);
   assert.equal(stalledRecorder.isRecording(), false);
 });
+
+test('Stalled navigator.permissions.query does not block capability detection or getUserMedia()', async () => {
+  let gumCalled = false;
+  const { env, createdStreams } = createMockMediaRecorderEnv({
+    permissions: {
+      query: () => new Promise(() => {}),
+    },
+    getUserMedia: async () => {
+      gumCalled = true;
+      const stream = new (class {
+        constructor() {
+          this.tracks = [{ stopped: false, stop() { this.stopped = true; } }];
+        }
+        getTracks() {
+          return this.tracks;
+        }
+      })();
+      createdStreams.push(stream);
+      return stream;
+    },
+    onStart(rec) {
+      rec.ondataavailable?.({ data: new Blob(['audio-after-perm-timeout'], { type: 'audio/webm' }) });
+    },
+    onStop(rec) {
+      rec.onstop?.();
+    },
+  });
+
+  const caps = await getAudioCaptureCapabilities(env);
+  assert.equal(caps.supported, true);
+  assert.equal(caps.microphonePermission, 'unknown');
+
+  const recorder = new BrowserAudioRecorder(env);
+  const recPromise = recorder.record({ maxDurationMs: 2000 });
+  await new Promise((r) => setTimeout(r, 450));
+  assert.equal(gumCalled, true);
+  assert.equal(recorder.stop(), true);
+  const result = await recPromise;
+  assert.equal(result.sizeBytes, 'audio-after-perm-timeout'.length);
+  assert.equal(createdStreams[0].tracks[0].stopped, true);
+});

@@ -3,6 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
     <title>FINTRIX M5 — Browser Voice AI Test Harness</title>
     <style>
       :root {
@@ -252,6 +255,29 @@
       </section>
     </main>
 
-    <script type="module" src="./test_harness.js"></script>
+    <script type="module" src="./test_harness.js?v=20261217-1"></script>
+    <script>
+      window.addEventListener('DOMContentLoaded', function () {
+        setTimeout(function () {
+          if (window.__FINTRIX_HARNESS_READY__) {
+            return;
+          }
+          var hint =
+            window.location.protocol === 'file:'
+              ? 'Opened via file:// — ES modules require serving over http://127.0.0.1 or HTTPS.'
+              : 'Harness module failed to load (check DevTools Console or hard-refresh with Ctrl+Shift+R).';
+          var audioCapsEl = document.getElementById('audio-caps-summary');
+          var recordStatusEl = document.getElementById('record-status');
+          if (audioCapsEl && audioCapsEl.textContent.indexOf('Checking') !== -1) {
+            audioCapsEl.textContent = hint;
+            audioCapsEl.className = 'status err';
+          }
+          if (recordStatusEl) {
+            recordStatusEl.textContent = hint;
+            recordStatusEl.className = 'status err';
+          }
+        }, 1200);
+      });
+    </script>
   </body>
 </html>

@@ -35,19 +35,28 @@ export function isSpeechRecognitionSupported(env = globalThis) {
  * @param {typeof globalThis} [env]
  * @returns {Promise<'granted' | 'denied' | 'prompt' | 'unknown'>}
  */
-export async function getMicrophonePermissionState(env = globalThis) {
+export async function getMicrophonePermissionState(env = globalThis, timeoutMs = 400) {
   const query = env?.navigator?.permissions?.query;
   if (typeof query !== 'function') {
     return 'unknown';
   }
+  let timerId = null;
   try {
-    const status = await query.call(env.navigator.permissions, { name: 'microphone' });
+    const queryPromise = Promise.resolve(query.call(env.navigator.permissions, { name: 'microphone' }));
+    const timeoutPromise = new Promise((resolve) => {
+      timerId = setTimeout(() => resolve(null), timeoutMs);
+    });
+    const status = await Promise.race([queryPromise, timeoutPromise]);
     if (status && (status.state === 'granted' || status.state === 'denied' || status.state === 'prompt')) {
       return status.state;
     }
     return 'unknown';
   } catch {
     return 'unknown';
+  } finally {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+    }
   }
 }
 
