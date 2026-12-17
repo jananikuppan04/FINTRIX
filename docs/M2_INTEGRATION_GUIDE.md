@@ -1,8 +1,17 @@
 # M2 Integration Guide (`frontend/` ↔ M3 Backend)
 
+## Integration Status
+- **M3 API Surface:** Implemented and verified (50+ automated API & contract tests passing on `feature/api`).
+- **M2 (`frontend/`):** Pending — `frontend/` currently contains only `.gitkeep`.
+
 ## Setup & CORS
+- Start M3 backend locally from repository root:
+  ```bash
+  backend/.venv/bin/uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --reload
+  ```
+- Base URL: `http://127.0.0.1:8000/api` (OpenAPI docs: `http://127.0.0.1:8000/docs`)
 - Default allowed dev origins in `backend/.env.example`: `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:3000`.
-- All API endpoints are prefixed with `/api`.
+- Standard error format across all endpoints: `{"detail": "...", "code": "..."}`.
 
 ## Recommended Frontend Flow
 

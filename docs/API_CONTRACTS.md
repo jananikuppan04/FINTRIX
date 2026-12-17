@@ -24,6 +24,7 @@ Base URL (local development): `http://127.0.0.1:8000/api`
 | `413` | `payload_too_large` | Body exceeds `MAX_REQUEST_BYTES` (default 65,536 bytes) |
 | `422` | `validation_error` | Pydantic or domain validation error |
 | `429` | `rate_limit_exceeded` | Rate limit exceeded (includes `Retry-After` header) |
+| `503` | `database_integration_error` | External M4 repository violated required contract or is incomplete |
 
 ---
 

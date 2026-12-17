@@ -259,3 +259,5 @@ See [../docs/API_CONTRACTS.md](../docs/API_CONTRACTS.md) for full request/respon
 - `PATCH /api/tasks/{task_id}` (task completion/update)
 - `GET /api/history` (structured audit logs: `actor`, `operation`, `decision`, `reason_code`, `timestamp`)
 
+Standard error response format across all endpoints: `{"detail": "...", "code": "..."}` (including `503 database_integration_error` if M4 contract validation fails).
+
