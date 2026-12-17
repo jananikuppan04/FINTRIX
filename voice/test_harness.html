@@ -218,7 +218,36 @@
       </section>
 
       <section class="card">
-        <h2>3. Diagnostic Event Log</h2>
+        <h2>3. Audio Capture Diagnostics (MediaRecorder — Local Only, No Upload)</h2>
+        <p style="margin: 0 0 10px; color: var(--muted); font-size: 0.9rem">
+          Verifies <code>getUserMedia</code>, MIME support, start/stop/cancel, timeout cap, and microphone track cleanup.
+          No audio is uploaded to Sarvam or <code>/api/ask</code>.
+        </p>
+        <div id="audio-caps-summary" class="status">Checking MediaRecorder capabilities...</div>
+        <div class="row" style="margin-top: 10px">
+          <label for="max-duration-input"><strong>Provisional Max Duration (ms):</strong></label>
+          <input
+            id="max-duration-input"
+            type="number"
+            min="1000"
+            max="120000"
+            step="1000"
+            value="28000"
+            style="width: 120px; background: #0f172a; color: var(--text); padding: 8px; border: 1px solid var(--border); border-radius: 8px"
+          />
+          <button id="start-record-btn" type="button">Start Audio Capture</button>
+          <button id="stop-record-btn" class="secondary" type="button" disabled>Stop Capture</button>
+          <button id="cancel-record-btn" class="danger" type="button" disabled>Cancel Capture</button>
+        </div>
+        <div id="record-status" class="status">Idle — ready for local audio capture test.</div>
+        <div id="record-meta" class="answer-box" hidden>
+          <div id="record-meta-text" style="margin-bottom: 8px"></div>
+          <audio id="recorded-audio-player" controls style="width: 100%"></audio>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>4. Diagnostic Event Log</h2>
         <div id="event-log" class="log"></div>
       </section>
     </main>

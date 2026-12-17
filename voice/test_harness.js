@@ -1,10 +1,15 @@
 import {
+  DEFAULT_MAX_RECORDING_DURATION_MS,
   SUPPORTED_LANGUAGES,
+  cancelRecording,
   createTranscriptState,
+  getAudioCaptureCapabilities,
   getVoiceCapabilities,
   listenDetailed,
+  recordAudio,
   speakDetailed,
   stopListening,
+  stopRecording,
   stopSpeaking,
   toShortLanguageCode,
 } from './index.js';
@@ -42,10 +47,20 @@ const stopSpeakBtn = document.getElementById('stop-speak-btn');
 const ttsInput = document.getElementById('tts-input');
 const visibleResponseText = document.getElementById('visible-response-text');
 const ttsStatus = document.getElementById('tts-status');
+const audioCapsSummary = document.getElementById('audio-caps-summary');
+const maxDurationInput = document.getElementById('max-duration-input');
+const startRecordBtn = document.getElementById('start-record-btn');
+const stopRecordBtn = document.getElementById('stop-record-btn');
+const cancelRecordBtn = document.getElementById('cancel-record-btn');
+const recordStatus = document.getElementById('record-status');
+const recordMeta = document.getElementById('record-meta');
+const recordMetaText = document.getElementById('record-meta-text');
+const recordedAudioPlayer = document.getElementById('recorded-audio-player');
 const eventLog = document.getElementById('event-log');
 
 const draftState = createTranscriptState('');
 let pendingSuggestion = '';
+let activeObjectUrl = null;
 
 function logEvent(message) {
   const time = new Date().toLocaleTimeString();
@@ -68,7 +83,7 @@ function loadSampleReply() {
 }
 
 async function refreshCapabilities() {
-  const caps = await getVoiceCapabilities();
+  const [caps, audioCaps] = await Promise.all([getVoiceCapabilities(), getAudioCaptureCapabilities()]);
   const secureHint = window.isSecureContext
     ? 'Secure context: OK'
     : 'Non-secure origin: microphone/Web Speech API requires HTTPS or localhost';
@@ -78,6 +93,17 @@ async function refreshCapabilities() {
       caps.ttsSupported ? 'Supported' : 'Unsupported'
     } | Mic Permission: ${caps.microphonePermission} | Voices found: ${caps.voiceCount} | ${secureHint}`,
     caps.sttSupported ? 'ok' : 'warn'
+  );
+
+  const mimeList = audioCaps.supportedMimeTypes.length > 0
+    ? audioCaps.supportedMimeTypes.join(', ')
+    : 'None reported via isTypeSupported()';
+  setStatus(
+    audioCapsSummary,
+    `MediaRecorder: ${audioCaps.supported ? 'Supported' : 'Unsupported'} | Preferred MIME: ${
+      audioCaps.preferredMimeType || 'browser default'
+    } | Supported MIMEs: ${mimeList}`,
+    audioCaps.supported ? 'ok' : 'warn'
   );
 
   capsTableBody.innerHTML = '';
@@ -240,6 +266,78 @@ speakBtn.addEventListener('click', async () => {
 stopSpeakBtn.addEventListener('click', () => {
   const cancelled = stopSpeaking();
   logEvent(`stopSpeaking() called -> ${cancelled}`);
+});
+
+function revokeLastAudioUrl() {
+  if (activeObjectUrl) {
+    URL.revokeObjectURL(activeObjectUrl);
+    activeObjectUrl = null;
+  }
+}
+
+startRecordBtn.addEventListener('click', async () => {
+  const parsedMax = Number(maxDurationInput.value);
+  const maxDurationMs =
+    Number.isFinite(parsedMax) && parsedMax >= 1000 ? parsedMax : DEFAULT_MAX_RECORDING_DURATION_MS;
+
+  revokeLastAudioUrl();
+  recordedAudioPlayer.removeAttribute('src');
+  recordMeta.hidden = true;
+  startRecordBtn.disabled = true;
+  stopRecordBtn.disabled = false;
+  cancelRecordBtn.disabled = false;
+  setStatus(recordStatus, `Starting MediaRecorder capture (max ${maxDurationMs} ms)...`);
+  logEvent(`recordAudio() started (maxDurationMs=${maxDurationMs}).`);
+
+  try {
+    const result = await recordAudio({
+      maxDurationMs,
+      onStateChange: (state) => {
+        if (state === 'recording') {
+          setStatus(recordStatus, 'Recording audio... Speak now or click Stop / Cancel.', 'ok');
+        }
+      },
+      onDurationTick: (elapsedMs) => {
+        setStatus(
+          recordStatus,
+          `Recording audio... ${(elapsedMs / 1000).toFixed(1)}s / ${(maxDurationMs / 1000).toFixed(1)}s`,
+          'ok'
+        );
+      },
+    });
+
+    activeObjectUrl = URL.createObjectURL(result.blob);
+    recordedAudioPlayer.src = activeObjectUrl;
+    recordMeta.hidden = false;
+    recordMetaText.textContent =
+      `Captured ${result.sizeBytes} bytes | MIME: ${result.mimeType} | Duration: ${result.durationMs} ms | ` +
+      `Stopped by timeout: ${result.stoppedByTimeout} | Speech detected: unverified locally (requires ASR)`;
+    setStatus(recordStatus, 'Audio capture complete and mic tracks released. Local playback ready.', 'ok');
+    logEvent(
+      `recordAudio() completed (${result.sizeBytes} bytes, ${result.mimeType}, ${result.durationMs} ms, timeout=${result.stoppedByTimeout}).`
+    );
+  } catch (error) {
+    setStatus(recordStatus, `${error.code}: ${error.message}`, error.code === 'CANCELLED' ? 'warn' : 'err');
+    logEvent(`recordAudio() ended [${error.code}]: ${error.message}`);
+  } finally {
+    startRecordBtn.disabled = false;
+    stopRecordBtn.disabled = true;
+    cancelRecordBtn.disabled = true;
+  }
+});
+
+stopRecordBtn.addEventListener('click', () => {
+  const stopped = stopRecording();
+  logEvent(`stopRecording() called -> ${stopped}`);
+});
+
+cancelRecordBtn.addEventListener('click', () => {
+  const cancelled = cancelRecording();
+  logEvent(`cancelRecording() called -> ${cancelled}`);
+});
+
+window.addEventListener('beforeunload', () => {
+  revokeLastAudioUrl();
 });
 
 loadSampleReply();

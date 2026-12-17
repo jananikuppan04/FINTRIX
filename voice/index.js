@@ -12,6 +12,20 @@
 
 import { VOICE_ERROR_CODES, VoiceError } from './errors.js';
 import {
+  BrowserAudioRecorder,
+  DEFAULT_AUDIO_BITS_PER_SECOND,
+  DEFAULT_MAX_RECORDING_DURATION_MS,
+  DEFAULT_MIN_RECORDING_BYTES,
+  PREFERRED_AUDIO_MIME_TYPES,
+  cancelRecording,
+  defaultAudioRecorder,
+  getAudioCaptureCapabilities,
+  isAudioCaptureSupported,
+  recordAudio,
+  selectSupportedAudioMimeType,
+  stopRecording,
+} from './audioRecorder.js';
+import {
   isMixedIndicAndEnglish,
   selectMixedScriptAlternative,
   suggestMixedScriptNormalization,
@@ -111,6 +125,19 @@ export {
   isMixedIndicAndEnglish,
   selectMixedScriptAlternative,
   suggestMixedScriptNormalization,
+  // Audio capture (MediaRecorder preparation for future M3 ASR proxy)
+  BrowserAudioRecorder,
+  defaultAudioRecorder,
+  recordAudio,
+  stopRecording,
+  cancelRecording,
+  isAudioCaptureSupported,
+  selectSupportedAudioMimeType,
+  getAudioCaptureCapabilities,
+  PREFERRED_AUDIO_MIME_TYPES,
+  DEFAULT_MAX_RECORDING_DURATION_MS,
+  DEFAULT_MIN_RECORDING_BYTES,
+  DEFAULT_AUDIO_BITS_PER_SECOND,
   // Errors
   VoiceError,
   VOICE_ERROR_CODES,

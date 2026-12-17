@@ -2,21 +2,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  BrowserAudioRecorder,
   BrowserSpeechToText,
   BrowserTextToSpeech,
   VOICE_ERROR_CODES,
   VoiceError,
+  cancelRecording,
   createTranscriptState,
+  getAudioCaptureCapabilities,
   getVoiceCapabilities,
+  isAudioCaptureSupported,
   isMixedIndicAndEnglish,
   listen,
   listenDetailed,
   normalizeLanguageTag,
+  recordAudio,
   selectClosestVoice,
   selectMixedScriptAlternative,
+  selectSupportedAudioMimeType,
   speak,
   speakDetailed,
   stopListening,
+  stopRecording,
   stopSpeaking,
   suggestMixedScriptNormalization,
   toShortLanguageCode,
@@ -117,8 +124,104 @@ function createMockSpeechSynthesisEnv(voices = [], behavior = {}) {
   };
 }
 
+function createMockMediaRecorderEnv(options = {}) {
+  const supportedSet = new Set(
+    options.supportedMimeTypes ?? ['audio/webm;codecs=opus', 'audio/webm']
+  );
+  const createdStreams = [];
+  const createdRecorders = [];
+
+  class MockTrack {
+    constructor(kind = 'audio') {
+      this.kind = kind;
+      this.stopped = false;
+      this.stopCount = 0;
+    }
+
+    stop() {
+      this.stopped = true;
+      this.stopCount += 1;
+    }
+  }
+
+  class MockMediaStream {
+    constructor() {
+      this.tracks = [new MockTrack('audio')];
+    }
+
+    getTracks() {
+      return this.tracks;
+    }
+  }
+
+  class MockMediaRecorder {
+    static isTypeSupported(type) {
+      return supportedSet.has(type);
+    }
+
+    constructor(stream, recorderOptions = {}) {
+      this.stream = stream;
+      this.options = recorderOptions;
+      this.mimeType = recorderOptions.mimeType || 'audio/webm';
+      this.state = 'inactive';
+      this.ondataavailable = null;
+      this.onerror = null;
+      this.onstop = null;
+      this.onstart = null;
+      createdRecorders.push(this);
+    }
+
+    start(timeslice) {
+      this.timeslice = timeslice;
+      this.state = 'recording';
+      this.onstart?.();
+      options.onStart?.(this);
+    }
+
+    stop() {
+      if (options.throwOnStop) {
+        throw new Error('InvalidStateError');
+      }
+      this.state = 'inactive';
+      options.onStop?.(this);
+    }
+  }
+
+  const getUserMedia =
+    options.getUserMedia ??
+    (async () => {
+      const stream = new MockMediaStream();
+      createdStreams.push(stream);
+      return stream;
+    });
+
+  return {
+    env: {
+      Blob,
+      MediaRecorder: MockMediaRecorder,
+      navigator: {
+        mediaDevices: {
+          getUserMedia,
+        },
+        permissions: options.permissions,
+      },
+    },
+    MockMediaStream,
+    MockMediaRecorder,
+    createdStreams,
+    createdRecorders,
+  };
+}
+
 function withMockGlobals(mocks, fn) {
-  const keys = ['SpeechRecognition', 'webkitSpeechRecognition', 'speechSynthesis', 'SpeechSynthesisUtterance', 'navigator'];
+  const keys = [
+    'SpeechRecognition',
+    'webkitSpeechRecognition',
+    'speechSynthesis',
+    'SpeechSynthesisUtterance',
+    'MediaRecorder',
+    'navigator',
+  ];
   const originals = new Map();
   for (const key of keys) {
     if (Object.prototype.hasOwnProperty.call(globalThis, key)) {
@@ -763,4 +866,198 @@ test('suggestMixedScriptNormalization never alters names, places, account number
   const boundaryCheck = suggestMixedScriptNormalization('கஸ்டமர்ஸ்அல்லாத அக்கவுண்டில்', 'ta-IN');
   assert.equal(boundaryCheck.hasChanges, false);
   assert.equal(boundaryCheck.suggestedTranscript, 'கஸ்டமர்ஸ்அல்லாத அக்கவுண்டில்');
+});
+
+test('Audio capture capability detection and MIME type preference order', async () => {
+  const { env } = createMockMediaRecorderEnv({
+    supportedMimeTypes: ['audio/webm', 'audio/mp4'],
+    permissions: { query: async () => ({ state: 'granted' }) },
+  });
+
+  assert.equal(isAudioCaptureSupported(env), true);
+  assert.equal(selectSupportedAudioMimeType(undefined, env), 'audio/webm');
+
+  const caps = await getAudioCaptureCapabilities(env);
+  assert.equal(caps.supported, true);
+  assert.equal(caps.preferredMimeType, 'audio/webm');
+  assert.deepEqual(caps.supportedMimeTypes, ['audio/webm', 'audio/mp4']);
+  assert.equal(caps.microphonePermission, 'granted');
+
+  assert.equal(isAudioCaptureSupported({}), false);
+  assert.equal(selectSupportedAudioMimeType(undefined, {}), null);
+});
+
+test('Audio capture start/stop records Blob, sets speechDetected=null, and releases mic tracks', async () => {
+  const { env, createdStreams, createdRecorders } = createMockMediaRecorderEnv({
+    supportedMimeTypes: ['audio/webm;codecs=opus', 'audio/webm'],
+    onStart(rec) {
+      rec.ondataavailable?.({ data: new Blob(['opus-audio-bytes'], { type: rec.mimeType }) });
+    },
+    onStop(rec) {
+      rec.ondataavailable?.({ data: new Blob(['-tail'], { type: rec.mimeType }) });
+      rec.onstop?.();
+    },
+  });
+
+  await withMockGlobals(env, async () => {
+    assert.equal(stopRecording(), false);
+    const recordingPromise = recordAudio({ maxDurationMs: 5000 });
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(createdRecorders.length, 1);
+    assert.equal(createdRecorders[0].options.mimeType, 'audio/webm;codecs=opus');
+    assert.equal(stopRecording(), true);
+
+    const result = await recordingPromise;
+    assert.equal(result.mimeType, 'audio/webm;codecs=opus');
+    assert.equal(result.fileName, 'fintrix-query.webm');
+    assert.equal(result.sizeBytes, 'opus-audio-bytes-tail'.length);
+    assert.equal(result.stoppedByTimeout, false);
+    assert.equal(result.speechDetected, null);
+    assert.equal(createdStreams[0].tracks[0].stopped, true);
+  });
+});
+
+test('Audio capture cancel() discards audio, rejects with CANCELLED, and releases mic tracks', async () => {
+  const { env, createdStreams } = createMockMediaRecorderEnv({
+    onStart(rec) {
+      rec.ondataavailable?.({ data: new Blob(['should-be-discarded'], { type: 'audio/webm' }) });
+    },
+    onStop(rec) {
+      rec.onstop?.();
+    },
+  });
+
+  await withMockGlobals(env, async () => {
+    assert.equal(cancelRecording(), false);
+    const recordingPromise = recordAudio();
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(cancelRecording(), true);
+    await assert.rejects(
+      () => recordingPromise,
+      (err) => err instanceof VoiceError && err.code === VOICE_ERROR_CODES.CANCELLED && err.fallbackToText === true
+    );
+    assert.equal(createdStreams[0].tracks[0].stopped, true);
+  });
+});
+
+test('Audio capture maxDurationMs timeout auto-stops recording and releases mic tracks', async () => {
+  const { env, createdStreams } = createMockMediaRecorderEnv({
+    onStart(rec) {
+      rec.ondataavailable?.({ data: new Blob(['chunk-before-timeout'], { type: 'audio/webm' }) });
+    },
+    onStop(rec) {
+      rec.onstop?.();
+    },
+  });
+
+  const recorder = new BrowserAudioRecorder(env);
+  const result = await recorder.record({ maxDurationMs: 25 });
+  assert.equal(result.stoppedByTimeout, true);
+  assert.equal(result.sizeBytes, 'chunk-before-timeout'.length);
+  assert.equal(createdStreams[0].tracks[0].stopped, true);
+  assert.equal(recorder.isRecording(), false);
+});
+
+test('Audio capture handles permission denial, unsupported browsers, and empty recordings with track cleanup', async () => {
+  const deniedPermissions = createMockMediaRecorderEnv({
+    permissions: { query: async () => ({ state: 'denied' }) },
+  });
+  const recorderDenied = new BrowserAudioRecorder(deniedPermissions.env);
+  await assert.rejects(
+    () => recorderDenied.record(),
+    (err) => err instanceof VoiceError && err.code === VOICE_ERROR_CODES.PERMISSION_DENIED && err.fallbackToText === true
+  );
+
+  const rejectedGum = createMockMediaRecorderEnv({
+    getUserMedia: async () => {
+      const err = new Error('Permission denied');
+      err.name = 'NotAllowedError';
+      throw err;
+    },
+  });
+  const recorderGumDenied = new BrowserAudioRecorder(rejectedGum.env);
+  await assert.rejects(
+    () => recorderGumDenied.record(),
+    (err) => err instanceof VoiceError && err.code === VOICE_ERROR_CODES.PERMISSION_DENIED && err.fallbackToText === true
+  );
+
+  const recorderUnsupported = new BrowserAudioRecorder({});
+  await assert.rejects(
+    () => recorderUnsupported.record(),
+    (err) => err instanceof VoiceError && err.code === VOICE_ERROR_CODES.UNSUPPORTED_BROWSER && err.fallbackToText === true
+  );
+
+  const emptyMock = createMockMediaRecorderEnv({
+    onStart() {},
+    onStop(rec) {
+      rec.ondataavailable?.({ data: new Blob([], { type: 'audio/webm' }) });
+      rec.onstop?.();
+    },
+  });
+  const recorderEmpty = new BrowserAudioRecorder(emptyMock.env);
+  const emptyPromise = recorderEmpty.record();
+  await new Promise((r) => setTimeout(r, 15));
+  recorderEmpty.stop();
+  await assert.rejects(
+    () => emptyPromise,
+    (err) => err instanceof VoiceError && err.code === VOICE_ERROR_CODES.EMPTY_RECORDING && err.fallbackToText === true
+  );
+  assert.equal(emptyMock.createdStreams[0].tracks[0].stopped, true);
+});
+
+test('Audio capture prevents concurrent sessions, cleans up late getUserMedia on cancel, and handles stalled onstop', async () => {
+  let resolveStream;
+  const lateStreams = [];
+  const delayedEnv = createMockMediaRecorderEnv({
+    getUserMedia: () =>
+      new Promise((resolve) => {
+        resolveStream = () => {
+          const stream = new delayedEnv.MockMediaStream();
+          lateStreams.push(stream);
+          resolve(stream);
+        };
+      }),
+  });
+
+  const recorder = new BrowserAudioRecorder(delayedEnv.env);
+  const firstPromise = recorder.record();
+  await assert.rejects(
+    () => recorder.record(),
+    (err) => err instanceof VoiceError && err.code === VOICE_ERROR_CODES.RECORDING_IN_PROGRESS
+  );
+
+  // Allow microtasks to enter getUserMedia() so it is actively pending.
+  await new Promise((r) => setTimeout(r, 10));
+
+  // Cancel while getUserMedia is pending, then resolve stream late: tracks must still stop.
+  assert.equal(recorder.cancel(), true);
+  await assert.rejects(
+    () => firstPromise,
+    (err) => err instanceof VoiceError && err.code === VOICE_ERROR_CODES.CANCELLED
+  );
+  resolveStream();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(lateStreams.length, 1);
+  assert.equal(lateStreams[0].tracks[0].stopped, true);
+  assert.equal(recorder.isRecording(), false);
+
+  // Stalled onstop fallback settlement still preserves audio and releases tracks.
+  const stalledEnv = createMockMediaRecorderEnv({
+    onStart(rec) {
+      rec.ondataavailable?.({ data: new Blob(['buffered-audio'], { type: 'audio/webm' }) });
+    },
+    onStop() {
+      // Simulate browser never firing onstop
+    },
+  });
+  const stalledRecorder = new BrowserAudioRecorder(stalledEnv.env);
+  const stalledPromise = stalledRecorder.record({ stopTimeoutMs: 25 });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(stalledRecorder.stop(), true);
+  const stalledResult = await stalledPromise;
+  assert.equal(stalledResult.sizeBytes, 'buffered-audio'.length);
+  assert.equal(stalledEnv.createdStreams[0].tracks[0].stopped, true);
+  assert.equal(stalledRecorder.isRecording(), false);
 });
