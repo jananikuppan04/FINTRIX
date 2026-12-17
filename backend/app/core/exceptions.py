@@ -97,6 +97,20 @@ class RateLimitError(FintrixError):
         )
 
 
+class M4IntegrationError(FintrixError):
+    """Raised when M4 database module violates the required integration contract."""
+
+    def __init__(
+        self,
+        message: str = "Database integration contract error.",
+    ) -> None:
+        super().__init__(
+            message=message,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code="database_integration_error",
+        )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register clean JSON error handlers that never leak stack traces or secrets."""
 

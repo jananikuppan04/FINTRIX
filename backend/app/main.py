@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -44,7 +44,15 @@ def create_app(
     )
 
     app.state.settings = resolved_settings
-    app.state.db_repo = db_repo or load_m4_repository(resolved_settings)
+    resolved_db = db_repo or load_m4_repository(resolved_settings)
+    if (
+        resolved_settings.app_env.strip().lower() == "production"
+        and getattr(resolved_db, "integration_mode", "") == "temporary_m3_sqlite_double"
+    ):
+        raise RuntimeError(
+            "TemporaryM4SQLiteRepository cannot be used when APP_ENV=production."
+        )
+    app.state.db_repo = resolved_db
     app.state.ai_engine = ai_engine or load_m1_engine(resolved_settings)
     app.state.safety_service = FinancialSafetyService()
     app.state.login_rate_limiter = SlidingWindowRateLimiter(

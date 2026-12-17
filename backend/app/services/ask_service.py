@@ -164,6 +164,22 @@ class AskService:
             language=payload.language,
             fallback_builder=self._fallback_ai,
         )
+        if final_response.decision == "draft":
+            consent_check = self._envelope.check_communication_consent(
+                agent_id=agent_id,
+                client_id=client["client_id"],
+                operation="ask_draft",
+            )
+            if not consent_check.allowed:
+                return AskResponse(
+                    decision="refuse",
+                    reply=consent_check.message,
+                    evidence=[f"{client['client_id']}.consent"],
+                    draft=None,
+                    selected_client_id=client["client_id"],
+                    fallback_used=final_response.fallback_used,
+                    reduced_functionality=final_response.reduced_functionality,
+                )
         self._envelope.record_audit(
             agent_id=agent_id,
             operation="ask",

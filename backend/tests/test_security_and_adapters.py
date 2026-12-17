@@ -444,6 +444,12 @@ def test_m1_and_m4_adapters_dict_compatibility(tmp_path: Path) -> None:
             c = self._inner.get_client_by_id(agent_id, client_id)
             return {"client_id": c["client_id"], "name": c["name"], "town": c["town"]} if c else None
 
+        def create_client(self, **kwargs: Any) -> Dict[str, Any]:
+            return self._inner.create_client(**kwargs)
+
+        def update_client(self, **kwargs: Any) -> Optional[Dict[str, Any]]:
+            return self._inner.update_client(**kwargs)
+
         def get_sips(self, agent_id: str, client_id: Optional[str] = None) -> List[Dict[str, Any]]:
             return self._inner.get_sips(agent_id, client_id)
 
@@ -456,8 +462,34 @@ def test_m1_and_m4_adapters_dict_compatibility(tmp_path: Path) -> None:
         def list_tasks(self, agent_id: str, status: Optional[str] = None) -> List[Dict[str, Any]]:
             return self._inner.list_tasks(agent_id, status)
 
-        def log_audit(self, agent_id: str, action: str, target_id: Optional[str], status: str) -> None:
-            self._inner.log_audit(agent_id, action, target_id, status)
+        def update_task(self, **kwargs: Any) -> Optional[Dict[str, Any]]:
+            return self._inner.update_task(**kwargs)
+
+        def log_audit(
+            self,
+            agent_id: str,
+            action: str,
+            target_id: Optional[str],
+            status: str,
+            decision: str = "allow",
+            reason_code: str = "ok",
+        ) -> None:
+            self._inner.log_audit(agent_id, action, target_id, status, decision, reason_code)
+
+        def list_audit_logs(self, agent_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+            return self._inner.list_audit_logs(agent_id, limit)
+
+        def get_client_consent(self, agent_id: str, client_id: str) -> Dict[str, Any]:
+            return self._inner.get_client_consent(agent_id, client_id)
+
+        def set_client_consent(
+            self,
+            agent_id: str,
+            client_id: str,
+            messaging_consent: bool,
+            channel: str = "whatsapp",
+        ) -> Optional[Dict[str, Any]]:
+            return self._inner.set_client_consent(agent_id, client_id, messaging_consent, channel)
 
     inner_repo = TemporaryM4SQLiteRepository(db_path=settings.database_path, settings=settings)
     db_adapter = M4RepositoryAdapter(ExternalM4UnhydratedRepo(inner_repo))

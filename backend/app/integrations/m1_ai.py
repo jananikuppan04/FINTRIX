@@ -633,10 +633,12 @@ class TemporaryM1AIEngine:
         if town:
             cleaned = re.sub(rf"\b{re.escape(town)}\b", "", cleaned, flags=re.IGNORECASE)
         stopwords = (
-            r"\b(what|is|are|the|show|tell|me|get|check|for|of|in|about|her|his|"
-            r"monthly|sip|amount|due|date|insurance|policy|premium|renewal|draft|"
-            r"message|reminder|callback|schedule|call|recommend|product|fund|telugu|"
-            r"hindi|tamil|urdu|english|please|high|low|risk|return|guaranteed)\b"
+            r"\b(what|is|are|the|show|tell|me|get|check|for|of|in|about|her|his|their|"
+            r"this|that|client|customer|account|details|detail|info|information|record|"
+            r"records|status|summary|profile|value|monthly|sip|amount|due|date|insurance|"
+            r"policy|premium|renewal|draft|message|reminder|callback|schedule|call|"
+            r"recommend|product|fund|telugu|hindi|tamil|urdu|english|please|high|low|"
+            r"risk|return|guaranteed)\b"
         )
         cleaned = re.sub(stopwords, " ", cleaned, flags=re.IGNORECASE)
         cleaned = re.sub(r"[^A-Za-z\s]", " ", cleaned)

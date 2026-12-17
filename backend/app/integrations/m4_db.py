@@ -18,11 +18,41 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Protocol, Tuple
 
 from app.config import Settings
-from app.core.exceptions import IdempotencyConflictError
+from app.core.exceptions import IdempotencyConflictError, M4IntegrationError
 from app.core.logging import get_logger
 from app.core.security import hash_password
 
 logger = get_logger("fintrix.m4_db")
+
+REQUIRED_M4_METHODS: Tuple[str, ...] = (
+    "health_check",
+    "get_agent_for_login",
+    "list_clients",
+    "find_clients",
+    "get_client_by_id",
+    "create_client",
+    "update_client",
+    "get_sips",
+    "get_policies",
+    "create_task",
+    "list_tasks",
+    "update_task",
+    "log_audit",
+    "list_audit_logs",
+    "get_client_consent",
+    "set_client_consent",
+)
+
+
+def validate_m4_interface(target: Any) -> None:
+    """Ensure an external M4 repository implements every required method cleanly."""
+    missing = [
+        name for name in REQUIRED_M4_METHODS if not callable(getattr(target, name, None))
+    ]
+    if missing:
+        raise M4IntegrationError(
+            f"M4 repository is incomplete; missing required callable method(s): {', '.join(missing)}."
+        )
 
 
 def escape_sql_like(value: str) -> str:
@@ -137,12 +167,19 @@ class M4RepositoryAdapter:
     integration_mode = "m4_database_module"
 
     def __init__(self, target: Any) -> None:
+        validate_m4_interface(target)
         self._target = target
 
     def health_check(self) -> bool:
-        if hasattr(self._target, "health_check"):
-            return bool(self._target.health_check())
-        return True
+        try:
+            result = self._target.health_check()
+        except Exception as exc:
+            logger.error("M4 health_check raised %s", type(exc).__name__)
+            return False
+        if not isinstance(result, bool):
+            logger.error("M4 health_check returned invalid type=%s", type(result).__name__)
+            return False
+        return result
 
     def get_agent_for_login(self, identifier: str) -> Optional[AgentRecord]:
         row = self._target.get_agent_for_login(identifier)
@@ -150,35 +187,102 @@ class M4RepositoryAdapter:
             return None
         if isinstance(row, AgentRecord):
             return row
+        if not isinstance(row, dict):
+            raise M4IntegrationError("M4 get_agent_for_login returned an invalid record type.")
+        for key in ("agent_id", "username", "name", "password_hash"):
+            if not isinstance(row.get(key), str) or not row[key].strip():
+                raise M4IntegrationError(f"M4 agent record missing valid '{key}' field.")
         return AgentRecord(
-            agent_id=str(row["agent_id"]),
-            username=str(row["username"]),
-            name=str(row["name"]),
-            role=str(row.get("role", "distributor")),
-            password_hash=str(row["password_hash"]),
+            agent_id=row["agent_id"],
+            username=row["username"],
+            name=row["name"],
+            role=str(row.get("role") or "distributor"),
+            password_hash=row["password_hash"],
         )
 
-    def _normalize_client(self, agent_id: str, row: Dict[str, Any]) -> Dict[str, Any]:
-        client_id = str(row.get("client_id") or row.get("id"))
-        sips = row.get("sip_records")
-        if sips is None and hasattr(self._target, "get_sips"):
-            sips = self._target.get_sips(agent_id, client_id)
-        policies = row.get("insurance_policies")
-        if policies is None and hasattr(self._target, "get_policies"):
-            policies = self._target.get_policies(agent_id, client_id)
+    @staticmethod
+    def _validate_sip_record(record: Any) -> Dict[str, Any]:
+        if not isinstance(record, dict):
+            raise M4IntegrationError("M4 SIP record must be a dictionary.")
+        for key in ("sip_id", "client_id", "fund_name"):
+            if not isinstance(record.get(key), str) or not record[key].strip():
+                raise M4IntegrationError(f"M4 SIP record missing valid '{key}' field.")
+        return {
+            "sip_id": record["sip_id"],
+            "client_id": record["client_id"],
+            "fund_name": record["fund_name"],
+            "amount_inr": record.get("amount_inr"),
+            "next_due": record.get("next_due"),
+            "status": str(record.get("status") or "active"),
+        }
+
+    @staticmethod
+    def _validate_policy_record(record: Any) -> Dict[str, Any]:
+        if not isinstance(record, dict):
+            raise M4IntegrationError("M4 insurance policy record must be a dictionary.")
+        for key in ("policy_id", "client_id", "policy_name"):
+            if not isinstance(record.get(key), str) or not record[key].strip():
+                raise M4IntegrationError(f"M4 insurance policy missing valid '{key}' field.")
+        return {
+            "policy_id": record["policy_id"],
+            "client_id": record["client_id"],
+            "policy_name": record["policy_name"],
+            "premium_inr": record.get("premium_inr"),
+            "renewal_date": record.get("renewal_date"),
+            "status": str(record.get("status") or "active"),
+        }
+
+    @staticmethod
+    def _validate_task_record(record: Any) -> Dict[str, Any]:
+        if not isinstance(record, dict):
+            raise M4IntegrationError("M4 task record must be a dictionary.")
+        for key in ("task_id", "client_id", "client_name", "due", "note", "status", "request_id", "created_at"):
+            if not isinstance(record.get(key), str) or not record[key].strip():
+                raise M4IntegrationError(f"M4 task record missing valid '{key}' field.")
+        return dict(record)
+
+    def _normalize_client(self, agent_id: str, row: Any) -> Dict[str, Any]:
+        if not isinstance(row, dict):
+            raise M4IntegrationError("M4 client record must be a dictionary.")
+        raw_id = row.get("client_id") or row.get("id")
+        if not isinstance(raw_id, str) or not raw_id.strip():
+            raise M4IntegrationError("M4 client record missing valid 'client_id' field.")
+        for key in ("name", "town"):
+            if not isinstance(row.get(key), str) or not row[key].strip():
+                raise M4IntegrationError(f"M4 client record missing valid '{key}' field.")
+
+        client_id = raw_id.strip()
+        raw_sips = row.get("sip_records")
+        if raw_sips is None:
+            sips = self.get_sips(agent_id, client_id)
+        else:
+            if not isinstance(raw_sips, list):
+                raise M4IntegrationError("M4 client 'sip_records' must be a list.")
+            sips = [self._validate_sip_record(item) for item in raw_sips]
+
+        raw_policies = row.get("insurance_policies")
+        if raw_policies is None:
+            policies = self.get_policies(agent_id, client_id)
+        else:
+            if not isinstance(raw_policies, list):
+                raise M4IntegrationError("M4 client 'insurance_policies' must be a list.")
+            policies = [self._validate_policy_record(item) for item in raw_policies]
+
         return {
             "client_id": client_id,
-            "name": str(row["name"]),
-            "town": str(row["town"]),
+            "name": row["name"].strip(),
+            "town": row["town"].strip(),
             "risk_preference": str(row.get("risk_preference") or row.get("risk") or "low"),
             "preferred_language": str(row.get("preferred_language") or "en"),
-            "sip_records": list(sips or []),
-            "insurance_policies": list(policies or []),
+            "sip_records": sips,
+            "insurance_policies": policies,
         }
 
     def list_clients(self, agent_id: str) -> List[Dict[str, Any]]:
         rows = self._target.list_clients(agent_id)
-        return [self._normalize_client(agent_id, dict(r)) for r in rows]
+        if not isinstance(rows, list):
+            raise M4IntegrationError("M4 list_clients must return a list.")
+        return [self._normalize_client(agent_id, r) for r in rows]
 
     def find_clients(
         self,
@@ -187,13 +291,15 @@ class M4RepositoryAdapter:
         town: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         rows = self._target.find_clients(agent_id=agent_id, name=name, town=town)
-        return [self._normalize_client(agent_id, dict(r)) for r in rows]
+        if not isinstance(rows, list):
+            raise M4IntegrationError("M4 find_clients must return a list.")
+        return [self._normalize_client(agent_id, r) for r in rows]
 
     def get_client_by_id(self, agent_id: str, client_id: str) -> Optional[Dict[str, Any]]:
         row = self._target.get_client_by_id(agent_id, client_id)
-        if not row:
+        if row is None:
             return None
-        return self._normalize_client(agent_id, dict(row))
+        return self._normalize_client(agent_id, row)
 
     def create_client(
         self,
@@ -210,7 +316,7 @@ class M4RepositoryAdapter:
             risk_preference=risk_preference,
             preferred_language=preferred_language,
         )
-        return self._normalize_client(agent_id, dict(row))
+        return self._normalize_client(agent_id, row)
 
     def update_client(
         self,
@@ -229,15 +335,21 @@ class M4RepositoryAdapter:
             risk_preference=risk_preference,
             preferred_language=preferred_language,
         )
-        if not row:
+        if row is None:
             return None
-        return self._normalize_client(agent_id, dict(row))
+        return self._normalize_client(agent_id, row)
 
     def get_sips(self, agent_id: str, client_id: Optional[str] = None) -> List[Dict[str, Any]]:
-        return [dict(r) for r in self._target.get_sips(agent_id, client_id)]
+        rows = self._target.get_sips(agent_id, client_id)
+        if not isinstance(rows, list):
+            raise M4IntegrationError("M4 get_sips must return a list.")
+        return [self._validate_sip_record(r) for r in rows]
 
     def get_policies(self, agent_id: str, client_id: Optional[str] = None) -> List[Dict[str, Any]]:
-        return [dict(r) for r in self._target.get_policies(agent_id, client_id)]
+        rows = self._target.get_policies(agent_id, client_id)
+        if not isinstance(rows, list):
+            raise M4IntegrationError("M4 get_policies must return a list.")
+        return [self._validate_policy_record(r) for r in rows]
 
     def create_task(
         self,
@@ -248,7 +360,7 @@ class M4RepositoryAdapter:
         request_id: str,
         idempotency_key: str,
     ) -> Tuple[Dict[str, Any], bool]:
-        task, duplicate = self._target.create_task(
+        result = self._target.create_task(
             agent_id=agent_id,
             client_id=client_id,
             due=due,
@@ -256,10 +368,15 @@ class M4RepositoryAdapter:
             request_id=request_id,
             idempotency_key=idempotency_key,
         )
-        return dict(task), bool(duplicate)
+        if not isinstance(result, tuple) or len(result) != 2 or not isinstance(result[1], bool):
+            raise M4IntegrationError("M4 create_task must return a (task_dict, duplicate_bool) tuple.")
+        return self._validate_task_record(result[0]), result[1]
 
     def list_tasks(self, agent_id: str, status: Optional[str] = None) -> List[Dict[str, Any]]:
-        return [dict(r) for r in self._target.list_tasks(agent_id, status)]
+        rows = self._target.list_tasks(agent_id, status)
+        if not isinstance(rows, list):
+            raise M4IntegrationError("M4 list_tasks must return a list.")
+        return [self._validate_task_record(r) for r in rows]
 
     def update_task(
         self,
@@ -269,7 +386,9 @@ class M4RepositoryAdapter:
         note: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         row = self._target.update_task(agent_id=agent_id, task_id=task_id, status=status, note=note)
-        return dict(row) if row else None
+        if row is None:
+            return None
+        return self._validate_task_record(row)
 
     def log_audit(
         self,
@@ -280,25 +399,38 @@ class M4RepositoryAdapter:
         decision: str = "allow",
         reason_code: str = "ok",
     ) -> None:
-        try:
-            self._target.log_audit(agent_id, action, target_id, status, decision, reason_code)
-        except TypeError:
-            self._target.log_audit(agent_id, action, target_id, status)
+        self._target.log_audit(agent_id, action, target_id, status, decision, reason_code)
 
     def list_audit_logs(self, agent_id: str, limit: int = 50) -> List[Dict[str, Any]]:
-        rows = [dict(r) for r in self._target.list_audit_logs(agent_id, limit)]
+        rows = self._target.list_audit_logs(agent_id, limit)
+        if not isinstance(rows, list):
+            raise M4IntegrationError("M4 list_audit_logs must return a list.")
+        normalized: List[Dict[str, Any]] = []
         for row in rows:
-            row.setdefault("actor", row.get("agent_id", agent_id))
-            row.setdefault("operation", row.get("action", "unknown"))
-            row.setdefault("decision", row.get("status", "allow"))
-            row.setdefault("reason_code", "ok")
-            row.setdefault("timestamp", row.get("created_at", ""))
-        return rows
+            if not isinstance(row, dict):
+                raise M4IntegrationError("M4 audit log item must be a dictionary.")
+            for key in ("audit_id", "agent_id", "action", "status", "decision", "reason_code", "created_at"):
+                if not isinstance(row.get(key), str) or not row[key].strip():
+                    raise M4IntegrationError(f"M4 audit log record missing valid '{key}' field.")
+            item = dict(row)
+            item.setdefault("actor", item["agent_id"])
+            item.setdefault("operation", item["action"])
+            item.setdefault("timestamp", item["created_at"])
+            normalized.append(item)
+        return normalized
 
     def get_client_consent(self, agent_id: str, client_id: str) -> Dict[str, Any]:
-        if hasattr(self._target, "get_client_consent"):
-            return dict(self._target.get_client_consent(agent_id, client_id))
-        return {"client_id": client_id, "messaging_consent": True, "channel": "whatsapp"}
+        row = self._target.get_client_consent(agent_id, client_id)
+        if not isinstance(row, dict):
+            raise M4IntegrationError("M4 get_client_consent must return a dictionary.")
+        if not isinstance(row.get("messaging_consent"), bool):
+            raise M4IntegrationError("M4 consent record missing boolean 'messaging_consent' field.")
+        return {
+            "client_id": str(row.get("client_id") or client_id),
+            "messaging_consent": row["messaging_consent"],
+            "channel": str(row.get("channel") or "none"),
+            "updated_at": row.get("updated_at"),
+        }
 
     def set_client_consent(
         self,
@@ -307,10 +439,12 @@ class M4RepositoryAdapter:
         messaging_consent: bool,
         channel: str = "whatsapp",
     ) -> Optional[Dict[str, Any]]:
-        if hasattr(self._target, "set_client_consent"):
-            row = self._target.set_client_consent(agent_id, client_id, messaging_consent, channel)
-            return dict(row) if row else None
-        return None
+        row = self._target.set_client_consent(agent_id, client_id, messaging_consent, channel)
+        if row is None:
+            return None
+        if not isinstance(row, dict) or not isinstance(row.get("messaging_consent"), bool):
+            raise M4IntegrationError("M4 set_client_consent returned an invalid consent payload.")
+        return dict(row)
 
 
 class TemporaryM4SQLiteRepository:
@@ -975,18 +1109,31 @@ class TemporaryM4SQLiteRepository:
 
 
 def load_m4_repository(settings: Settings) -> M4DatabaseProtocol:
-    """Load M4's repository if available in `database/`, otherwise return the isolated M3 double."""
+    """Load M4's repository from `database/`; fail closed in production if unavailable."""
+    is_prod = settings.app_env.strip().lower() == "production"
     try:
         m4_mod = importlib.import_module("database")
-        if hasattr(m4_mod, "get_repository"):
-            repo = m4_mod.get_repository(settings.database_path)
-            logger.info("Loaded external M4 database module via database.get_repository")
-            return M4RepositoryAdapter(repo)
-        if hasattr(m4_mod, "find_clients") and hasattr(m4_mod, "create_task"):
-            logger.info("Loaded external M4 database module functions")
-            return M4RepositoryAdapter(m4_mod)
-    except ImportError:
-        pass
+    except ImportError as exc:
+        if is_prod:
+            raise RuntimeError(
+                "M4 database module ('database') could not be imported in production."
+            ) from exc
+        logger.info("Initializing M4 database integration (mode=temporary_m3_sqlite_double)")
+        return TemporaryM4SQLiteRepository(db_path=settings.database_path, settings=settings)
+
+    if hasattr(m4_mod, "get_repository") and callable(m4_mod.get_repository):
+        repo = m4_mod.get_repository(settings.database_path)
+        logger.info("Loaded external M4 database module via database.get_repository")
+        return M4RepositoryAdapter(repo)
+
+    if any(hasattr(m4_mod, method_name) for method_name in REQUIRED_M4_METHODS):
+        logger.info("Loaded external M4 database module functions")
+        return M4RepositoryAdapter(m4_mod)
+
+    if is_prod:
+        raise RuntimeError(
+            "M4 database module ('database') is unimplemented; temporary SQLite double is forbidden in production."
+        )
 
     logger.info("Initializing M4 database integration (mode=temporary_m3_sqlite_double)")
     return TemporaryM4SQLiteRepository(db_path=settings.database_path, settings=settings)
