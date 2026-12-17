@@ -21,10 +21,14 @@ Base URL (local development): `http://127.0.0.1:8000/api`
 | `403` | `forbidden` | Authenticated agent role not permitted |
 | `404` | `not_found` | Resource missing or owned by another agent |
 | `409` | `idempotency_conflict` | Same `request_id` reused with different `client_id`, `due`, or `note` |
-| `413` | `payload_too_large` | Body exceeds `MAX_REQUEST_BYTES` (default 65,536 bytes) |
-| `422` | `validation_error` | Pydantic or domain validation error |
+| `413` | `payload_too_large` | Body exceeds `MAX_REQUEST_BYTES` (65,536 bytes for JSON) or `SARVAM_MAX_AUDIO_MB` (for voice upload) |
+| `415` | `unsupported_audio_format` | Audio MIME type or file signature is not a supported format |
+| `422` | `validation_error` | Pydantic, domain, or audio validation error (`empty_audio`, `invalid_audio`, `audio_duration_exceeded`) |
 | `429` | `rate_limit_exceeded` | Rate limit exceeded (includes `Retry-After` header) |
+| `502` | `provider_auth_error` / `invalid_provider_response` | Upstream Sarvam auth failure (`401`/`403`) or malformed provider JSON |
 | `503` | `database_integration_error` | External M4 repository violated required contract or is incomplete |
+| `503` | `voice_provider_disabled` / `provider_rate_limited` / `provider_unavailable` | Sarvam disabled, rate-limited (`429`), concurrency-capped, or unreachable |
+| `504` | `provider_timeout` | Upstream Sarvam STT request timed out |
 
 ---
 
@@ -142,3 +146,32 @@ Base URL (local development): `http://127.0.0.1:8000/api`
 ### 8. `GET /api/history`
 - Optional `?limit=50` (`1 <= limit <= 200`).
 - Returns `{"agent_id": "AG1", "count": ..., "history": [...]}` scoped strictly to `AG1`. Each item includes `audit_id`, `agent_id`, `actor`, `action`, `operation`, `target_id`, `status`, `decision`, `reason_code`, `created_at`, and `timestamp` (never passwords, JWTs, API keys, or full sensitive prompts).
+
+---
+
+### 9. `POST /api/voice/transcribe` (Sarvam Saaras v4 Codemix — M4 Consent Dependency Pending)
+- **Auth:** Bearer JWT + role check (`distributor`, `supervisor`, `admin`) + process-local rate limits (`RATE_LIMIT_VOICE_MAX` per agent, `RATE_LIMIT_VOICE_GLOBAL_MAX` process safeguard).
+- **Content-Type:** `multipart/form-data` (streamed into bounded in-memory `BytesIO`; never spooled to `/tmp` or persisted).
+- **Form Fields:**
+  - `file` (required binary): Verified formats (`WAV`, `WebM/Opus`, `OGG`, `MP3`, `FLAC`, `M4A/MP4`), `> 0` bytes, `<= SARVAM_MAX_AUDIO_MB` (default `5 MB` FINTRIX cap), `<= 30s` (official Sarvam sync REST limit).
+  - `client_id` (optional/required under current M4 boundary): Server-side M4 consent record must explicitly contain `voice_recording_consent: true` AND `third_party_asr_consent: true`. Fails closed (`403 voice_consent_required`) when absent; `messaging_consent` is **never** accepted.
+  - `language_code` (optional): `ta-IN`, `te-IN`, `hi-IN`, `ur-IN`, `en-IN`, or `unknown` (auto-detect).
+  - `client_request_id` (optional, max 128 chars): Correlation ID.
+- **Success Response (`200 OK`):**
+```json
+{
+  "transcript_id": "VTR-9F3A2C10",
+  "client_request_id": "ui-te-001",
+  "transcript": "Ravi Kumar Medchal యొక్క monthly SIP ఎంత?",
+  "detected_language": "te-IN",
+  "language_probability": 0.94,
+  "provider": "sarvam",
+  "model": "saaras:v4",
+  "mode": "codemix",
+  "status": "transcribed",
+  "review_required": true,
+  "provider_request_id": "sarvam-req-123"
+}
+```
+- **Human Review Rule:** `review_required` is always `true`. M3 **never** auto-submits transcripts to `POST /api/ask`.
+- **Privacy & Retention Note:** Public Sarvam docs contain an unresolved ambiguity between 30-day default content retention (Privacy Policy) and 0-day Zero Data Retention for Model APIs (Trust Center). Written Sarvam ZDR confirmation and an executed DPA are required before production customer audio use.

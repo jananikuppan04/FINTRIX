@@ -9,13 +9,14 @@ from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.routes import ask, auth, clients, health, history, insurance, messages, sip, tasks
+from app.api.routes import ask, auth, clients, health, history, insurance, messages, sip, tasks, voice
 from app.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import get_logger
 from app.core.rate_limit import SlidingWindowRateLimiter
 from app.integrations.m1_ai import M1AIEngineProtocol, load_m1_engine
 from app.integrations.m4_db import M4DatabaseProtocol, load_m4_repository
+from app.integrations.sarvam_stt import SarvamSTTClient
 from app.services.safety_service import FinancialSafetyService
 
 logger = get_logger("fintrix.main")
@@ -63,9 +64,47 @@ def create_app(
         max_requests=resolved_settings.rate_limit_ask_max,
         window_seconds=resolved_settings.rate_limit_ask_window_seconds,
     )
+    app.state.voice_agent_rate_limiter = SlidingWindowRateLimiter(
+        max_requests=resolved_settings.rate_limit_voice_max,
+        window_seconds=resolved_settings.rate_limit_voice_window_seconds,
+    )
+    app.state.voice_global_rate_limiter = SlidingWindowRateLimiter(
+        max_requests=resolved_settings.rate_limit_voice_global_max,
+        window_seconds=resolved_settings.rate_limit_voice_window_seconds,
+    )
+    app.state.sarvam_client = SarvamSTTClient(resolved_settings)
 
     @app.middleware("http")
     async def enforce_request_size_limit(request: Request, call_next):
+        is_voice_multipart = (
+            request.method.upper() == "POST"
+            and request.url.path == "/api/voice/transcribe"
+            and request.headers.get("content-type", "").lower().startswith("multipart/form-data")
+        )
+        if is_voice_multipart:
+            voice_limit = (
+                resolved_settings.sarvam_max_audio_bytes
+                + max(0, resolved_settings.voice_multipart_overhead_bytes)
+            )
+            content_length = request.headers.get("content-length")
+            if content_length:
+                try:
+                    if int(content_length) > voice_limit:
+                        return JSONResponse(
+                            status_code=413,
+                            content={
+                                "detail": f"Audio upload exceeds {resolved_settings.sarvam_max_audio_mb} MB limit.",
+                                "code": "payload_too_large",
+                            },
+                        )
+                except ValueError:
+                    return JSONResponse(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        content={"detail": "Invalid Content-Length header.", "code": "bad_request"},
+                    )
+            # Do not call await request.body() here; parse_bounded_multipart_audio streams incrementally.
+            return await call_next(request)
+
         max_bytes = resolved_settings.max_request_bytes
         if max_bytes > 0:
             content_length = request.headers.get("content-length")
@@ -114,6 +153,7 @@ def create_app(
     app.include_router(tasks.router, prefix="/api")
     app.include_router(messages.router, prefix="/api")
     app.include_router(history.router, prefix="/api")
+    app.include_router(voice.router, prefix="/api")
 
     return app
 

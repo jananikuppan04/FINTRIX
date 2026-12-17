@@ -425,12 +425,17 @@ class M4RepositoryAdapter:
             raise M4IntegrationError("M4 get_client_consent must return a dictionary.")
         if not isinstance(row.get("messaging_consent"), bool):
             raise M4IntegrationError("M4 consent record missing boolean 'messaging_consent' field.")
-        return {
+        result: Dict[str, Any] = {
             "client_id": str(row.get("client_id") or client_id),
             "messaging_consent": row["messaging_consent"],
             "channel": str(row.get("channel") or "none"),
             "updated_at": row.get("updated_at"),
         }
+        if isinstance(row.get("voice_recording_consent"), bool):
+            result["voice_recording_consent"] = row["voice_recording_consent"]
+        if isinstance(row.get("third_party_asr_consent"), bool):
+            result["third_party_asr_consent"] = row["third_party_asr_consent"]
+        return result
 
     def set_client_consent(
         self,

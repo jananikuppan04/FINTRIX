@@ -59,6 +59,18 @@ class Settings:
     gemini_model: str = "gemini-2.5-flash"
     gemini_timeout_seconds: float = 10.0
 
+    # Sarvam Saaras v4 Voice Transcription (disabled by default until approved & configured)
+    sarvam_enabled: bool = False
+    sarvam_api_key: str = ""
+    sarvam_base_url: str = "https://api.sarvam.ai"
+    sarvam_model: str = "saaras:v4"
+    sarvam_mode: str = "codemix"
+    sarvam_timeout_seconds: float = 12.0
+    sarvam_max_audio_mb: int = 5
+    sarvam_max_duration_seconds: float = 30.0
+    sarvam_max_concurrency: int = 10
+    voice_multipart_overhead_bytes: int = 65536
+
     # Security & reliability controls
     max_request_bytes: int = 65536
     rate_limit_enabled: bool = True
@@ -66,6 +78,9 @@ class Settings:
     rate_limit_login_window_seconds: int = 60
     rate_limit_ask_max: int = 30
     rate_limit_ask_window_seconds: int = 60
+    rate_limit_voice_max: int = 20
+    rate_limit_voice_window_seconds: int = 60
+    rate_limit_voice_global_max: int = 120
 
     demo_ag1_password: str = "fintrix-ag1-demo"
     demo_ag2_password: str = "fintrix-ag2-demo"
@@ -75,8 +90,20 @@ class Settings:
     def is_gemini_configured(self) -> bool:
         return bool(self.gemini_api_key and self.gemini_api_key.strip())
 
+    @property
+    def is_sarvam_configured(self) -> bool:
+        return bool(self.sarvam_enabled and self.sarvam_api_key and self.sarvam_api_key.strip())
+
+    @property
+    def sarvam_max_audio_bytes(self) -> int:
+        return max(0, self.sarvam_max_audio_mb) * 1024 * 1024
+
     def validate_startup(self) -> None:
         """Fail closed when mandatory production security configuration is missing or weak."""
+        if self.sarvam_max_duration_seconds <= 0 or self.sarvam_max_duration_seconds > 30.0:
+            raise RuntimeError(
+                "SARVAM_MAX_DURATION_SECONDS must be between 1 and 30 seconds for synchronous REST."
+            )
         if self.app_env.strip().lower() == "production":
             if (
                 not self.jwt_secret_key
@@ -91,6 +118,11 @@ class Settings:
                 raise RuntimeError("APP_DEBUG must be false in production.")
             if "*" in self.allowed_origins:
                 raise RuntimeError("Wildcard CORS origins ('*') are forbidden in production.")
+            if self.sarvam_enabled:
+                if not self.sarvam_api_key.strip():
+                    raise RuntimeError("SARVAM_API_KEY must be set when SARVAM_ENABLED=true in production.")
+                if not self.sarvam_base_url.strip().lower().startswith("https://"):
+                    raise RuntimeError("SARVAM_BASE_URL must use HTTPS in production.")
 
 
 @lru_cache(maxsize=1)
@@ -126,12 +158,25 @@ def get_settings() -> Settings:
         gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
         gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash",
         gemini_timeout_seconds=float(os.getenv("GEMINI_TIMEOUT_SECONDS", "10.0")),
+        sarvam_enabled=_parse_bool(os.getenv("SARVAM_ENABLED"), default=False),
+        sarvam_api_key=os.getenv("SARVAM_API_KEY", "").strip(),
+        sarvam_base_url=os.getenv("SARVAM_BASE_URL", "https://api.sarvam.ai").strip().rstrip("/") or "https://api.sarvam.ai",
+        sarvam_model=os.getenv("SARVAM_MODEL", "saaras:v4").strip() or "saaras:v4",
+        sarvam_mode=os.getenv("SARVAM_MODE", "codemix").strip() or "codemix",
+        sarvam_timeout_seconds=float(os.getenv("SARVAM_TIMEOUT_SECONDS", "12.0")),
+        sarvam_max_audio_mb=int(os.getenv("SARVAM_MAX_AUDIO_MB", "5")),
+        sarvam_max_duration_seconds=float(os.getenv("SARVAM_MAX_DURATION_SECONDS", "30.0")),
+        sarvam_max_concurrency=int(os.getenv("SARVAM_MAX_CONCURRENCY", "10")),
+        voice_multipart_overhead_bytes=int(os.getenv("VOICE_MULTIPART_OVERHEAD_BYTES", "65536")),
         max_request_bytes=int(os.getenv("MAX_REQUEST_BYTES", "65536")),
         rate_limit_enabled=_parse_bool(os.getenv("RATE_LIMIT_ENABLED"), default=True),
         rate_limit_login_max=int(os.getenv("RATE_LIMIT_LOGIN_MAX", "10")),
         rate_limit_login_window_seconds=int(os.getenv("RATE_LIMIT_LOGIN_WINDOW_SECONDS", "60")),
         rate_limit_ask_max=int(os.getenv("RATE_LIMIT_ASK_MAX", "30")),
         rate_limit_ask_window_seconds=int(os.getenv("RATE_LIMIT_ASK_WINDOW_SECONDS", "60")),
+        rate_limit_voice_max=int(os.getenv("RATE_LIMIT_VOICE_MAX", "20")),
+        rate_limit_voice_window_seconds=int(os.getenv("RATE_LIMIT_VOICE_WINDOW_SECONDS", "60")),
+        rate_limit_voice_global_max=int(os.getenv("RATE_LIMIT_VOICE_GLOBAL_MAX", "120")),
         demo_ag1_password=os.getenv("DEMO_AG1_PASSWORD", "fintrix-ag1-demo"),
         demo_ag2_password=os.getenv("DEMO_AG2_PASSWORD", "fintrix-ag2-demo"),
         demo_ag3_password=os.getenv("DEMO_AG3_PASSWORD", "fintrix-ag3-demo"),

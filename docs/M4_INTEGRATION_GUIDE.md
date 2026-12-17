@@ -35,7 +35,7 @@ All queries **must** be parameterized and filtered by `agent_id`.
 | `update_task(agent_id, task_id, status=None, note=None)` | Update owned task and return updated dict, or `None` if unowned. |
 | `log_audit(agent_id, action, target_id, status, decision, reason_code)` | Persist audit log row (`actor`, `operation`, `decision`, `reason_code`, `timestamp`) for `agent_id` without secrets or raw prompts. |
 | `list_audit_logs(agent_id, limit=50)` | Return recent audit rows (each containing `audit_id, agent_id, action, status, decision, reason_code, created_at`) for `agent_id` ordered newest first. |
-| `get_client_consent(agent_id, client_id)` | Return `{"client_id", "messaging_consent": bool, "channel"}` for owned client (must fail closed to `False` if unrecorded). |
+| `get_client_consent(agent_id, client_id)` | Return `{"client_id", "messaging_consent": bool, "channel"}` for owned client (must fail closed to `False` if unrecorded). **Future Voice Extension Required:** To enable `POST /api/voice/transcribe` for client-scoped audio, M4 must also store and return `voice_recording_consent: bool` and `third_party_asr_consent: bool` (never inferred from `messaging_consent`), plus an agent-level voice/ASR consent lookup when `client_id` is omitted. |
 | `set_client_consent(agent_id, client_id, messaging_consent, channel)` | Persist communication consent update for owned client and return updated dict (or `None` if unowned). |
 
 **Hydration Note:** If M4's `find_clients`, `list_clients`, or `get_client_by_id` returns client dicts with `sip_records=None` / `insurance_policies=None`, `M4RepositoryAdapter` hydrates them via `get_sips` and `get_policies` and validates every returned schema field.

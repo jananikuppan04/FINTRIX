@@ -258,6 +258,7 @@ See [../docs/API_CONTRACTS.md](../docs/API_CONTRACTS.md) for full request/respon
 - `POST /api/messages/draft` (consent-checked, safety-checked, `auto_sent: false`)
 - `PATCH /api/tasks/{task_id}` (task completion/update)
 - `GET /api/history` (structured audit logs: `actor`, `operation`, `decision`, `reason_code`, `timestamp`)
+- `POST /api/voice/transcribe` (Sarvam Saaras v4 `codemix` audio proxy; `multipart/form-data`; `review_required: true`; fails closed `403 voice_consent_required` until M4 supports `voice_recording_consent` & `third_party_asr_consent`)
 
 Standard error response format across all endpoints: `{"detail": "...", "code": "..."}` (including `503 database_integration_error` if M4 contract validation fails).
 

@@ -79,10 +79,95 @@ class IdempotencyConflictError(FintrixError):
 
 
 class ValidationDomainError(FintrixError):
-    """Raised for domain validation errors such as invalid dates or request IDs."""
+    """Raised for domain validation errors such as invalid dates, request IDs, or audio."""
 
-    def __init__(self, message: str) -> None:
-        super().__init__(message=message, status_code=422, code="validation_error")
+    def __init__(self, message: str, code: str = "validation_error") -> None:
+        super().__init__(message=message, status_code=422, code=code)
+
+
+class VoiceConsentError(FintrixError):
+    """Raised when required server-side voice recording or third-party ASR consent is missing."""
+
+    def __init__(
+        self,
+        message: str = "Voice recording and third-party speech recognition consent could not be verified.",
+        code: str = "voice_consent_required",
+    ) -> None:
+        super().__init__(
+            message=message,
+            status_code=status.HTTP_403_FORBIDDEN,
+            code=code,
+        )
+
+
+class PayloadTooLargeError(FintrixError):
+    """Raised when an upload or payload exceeds the configured size boundary."""
+
+    def __init__(self, message: str = "Request payload exceeds maximum allowed size.") -> None:
+        super().__init__(
+            message=message,
+            status_code=413,
+            code="payload_too_large",
+        )
+
+
+class UnsupportedMediaError(FintrixError):
+    """Raised when uploaded audio uses an unsupported format or MIME type."""
+
+    def __init__(
+        self,
+        message: str = "Unsupported audio format.",
+        code: str = "unsupported_audio_format",
+    ) -> None:
+        super().__init__(
+            message=message,
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            code=code,
+        )
+
+
+class BadGatewayError(FintrixError):
+    """Raised when an upstream provider fails authentication or returns malformed data."""
+
+    def __init__(self, message: str, code: str = "bad_gateway") -> None:
+        super().__init__(
+            message=message,
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            code=code,
+        )
+
+
+class ServiceUnavailableError(FintrixError):
+    """Raised when a required external service is disabled, rate-limited, or unavailable."""
+
+    def __init__(
+        self,
+        message: str,
+        code: str = "service_unavailable",
+        retry_after: Optional[int] = None,
+    ) -> None:
+        headers = {"Retry-After": str(retry_after)} if retry_after is not None else None
+        super().__init__(
+            message=message,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code=code,
+            headers=headers,
+        )
+
+
+class GatewayTimeoutError(FintrixError):
+    """Raised when an upstream provider call times out."""
+
+    def __init__(
+        self,
+        message: str = "Upstream provider request timed out.",
+        code: str = "provider_timeout",
+    ) -> None:
+        super().__init__(
+            message=message,
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            code=code,
+        )
 
 
 class RateLimitError(FintrixError):

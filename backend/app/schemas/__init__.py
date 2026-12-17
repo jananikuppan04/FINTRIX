@@ -29,6 +29,7 @@ from app.schemas.task import (
     TaskListResponse,
     UpdateTaskRequest,
 )
+from app.schemas.voice import VoiceTranscribeResponse
 
 __all__ = [
     "AgentProfile",
@@ -59,4 +60,5 @@ __all__ = [
     "TaskListResponse",
     "UpdateClientRequest",
     "UpdateTaskRequest",
+    "VoiceTranscribeResponse",
 ]

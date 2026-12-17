@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from app.core.exceptions import AuthorizationError, ResourceNotFoundError
+from app.core.exceptions import AuthorizationError, ResourceNotFoundError, VoiceConsentError
 from app.integrations.m4_db import M4DatabaseProtocol
 
 
@@ -94,6 +94,59 @@ class ActionSafetyEnvelope:
             decision="allow",
             reason_code="consent_granted",
             message="Communication consent verified.",
+        )
+
+    def check_voice_and_asr_consent(
+        self,
+        agent_id: str,
+        client_id: Optional[str],
+        operation: str = "voice_transcribe",
+    ) -> EnvelopeCheckResult:
+        """Strictly verify server-side voice recording and third-party ASR consent; fail closed if M4 lacks it."""
+        if not client_id:
+            # Current M4DatabaseProtocol lacks an agent/workspace voice-ASR consent lookup method.
+            self.record_audit(
+                agent_id=agent_id,
+                operation=operation,
+                target_id=None,
+                status="refused",
+                decision="refuse",
+                reason_code="m4_voice_consent_unsupported",
+            )
+            raise VoiceConsentError(
+                "Server-side voice recording and third-party ASR consent cannot be verified without a client_id under the current M4 contract.",
+                code="voice_consent_required",
+            )
+
+        client = self.verify_client_ownership(
+            agent_id=agent_id,
+            client_id=client_id,
+            operation=operation,
+        )
+        consent = self._db.get_client_consent(agent_id=agent_id, client_id=client["client_id"])
+
+        # Never treat messaging_consent as equivalent to voice recording or third-party ASR consent.
+        has_voice_consent = consent.get("voice_recording_consent") is True
+        has_asr_consent = consent.get("third_party_asr_consent") is True
+        if not (has_voice_consent and has_asr_consent):
+            self.record_audit(
+                agent_id=agent_id,
+                operation=operation,
+                target_id=client["client_id"],
+                status="refused",
+                decision="refuse",
+                reason_code="voice_asr_consent_missing_or_denied",
+            )
+            raise VoiceConsentError(
+                "Voice recording and third-party speech-recognition consent are not verified in M4 for this client.",
+                code="voice_consent_required",
+            )
+
+        return EnvelopeCheckResult(
+            allowed=True,
+            decision="allow",
+            reason_code="voice_asr_consent_granted",
+            message="Voice recording and third-party ASR consent verified.",
         )
 
     def check_human_approval(

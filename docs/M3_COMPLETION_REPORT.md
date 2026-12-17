@@ -5,7 +5,7 @@ The **FINTRIX M3 FastAPI Backend** (`backend/`) has been completed, security-har
 
 ## Implemented & Verified Capabilities
 - **Authentication & RBAC:** Salted PBKDF2-HMAC-SHA256 passwords, HS256 JWT issuance/verification, expired/invalid JWT rejection (`401`), role enforcement (`403`), and fail-closed production `JWT_SECRET_KEY` + CORS startup validation.
-- **API Endpoints (15 total — all 13 README endpoints + `/api/ready` & `PATCH /api/tasks/{task_id}`):**
+- **API Endpoints (16 total — all 13 README endpoints + `/api/ready`, `PATCH /api/tasks/{task_id}`, & `/api/voice/transcribe`):**
   - `GET /api/health`, `GET /api/ready`
   - `POST /api/login` (IP rate-limited)
   - `GET /api/clients`, `GET /api/clients/{client_id}`, `POST /api/clients`, `PUT /api/clients/{client_id}`
@@ -14,6 +14,7 @@ The **FINTRIX M3 FastAPI Backend** (`backend/`) has been completed, security-har
   - `POST /api/messages/draft` (agent rate-limited, consent-checked, review-only)
   - `POST /api/tasks`, `GET /api/tasks`, `PATCH /api/tasks/{task_id}`
   - `GET /api/history`
+  - `POST /api/voice/transcribe` (Sarvam Saaras v4 `codemix` proxy; disabled by default, fails closed on missing M4 voice/ASR consent)
 - **Hardened Security & Safety Controls:**
   - `ActionSafetyEnvelope` enforcing agent assignment (`403`), client ownership (`404`), communication consent (fail-closed), human approval, and structured non-sensitive audit logging (`actor`, `operation`, `timestamp`, `decision`, `reason_code`).
   - Request body size limit middleware (`413 Payload Too Large`, `400` on invalid `Content-Length`).

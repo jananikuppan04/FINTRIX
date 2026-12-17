@@ -13,6 +13,7 @@ from app.core.exceptions import AuthenticationError, AuthorizationError, RateLim
 from app.core.security import decode_access_token
 from app.integrations.m1_ai import M1AIEngineProtocol, TemporaryM1AIEngine
 from app.integrations.m4_db import M4DatabaseProtocol
+from app.integrations.sarvam_stt import SarvamSTTClient
 from app.services.action_safety import ActionSafetyEnvelope
 from app.services.ask_service import AskService
 from app.services.auth_service import AuthService
@@ -21,6 +22,7 @@ from app.services.history_service import HistoryService
 from app.services.message_service import MessageDraftService
 from app.services.safety_service import FinancialSafetyService
 from app.services.task_service import TaskService
+from app.services.voice_service import VoiceService
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 _DEFAULT_AGENT_ROLES = ("distributor", "supervisor", "admin")
@@ -106,6 +108,26 @@ def enforce_ask_rate_limit(
         raise RateLimitError(retry_after=retry_after)
 
 
+def enforce_voice_rate_limit(
+    request: Request,
+    current_agent: AuthenticatedAgent = Depends(get_current_agent),
+    settings: Settings = Depends(get_app_settings),
+) -> None:
+    """Enforce per-agent and process-local provider safeguard rate limits on voice transcription."""
+    if not settings.rate_limit_enabled:
+        return
+    allowed_agent, retry_agent = request.app.state.voice_agent_rate_limiter.check(
+        f"voice:{current_agent.agent_id}"
+    )
+    if not allowed_agent:
+        raise RateLimitError(retry_after=retry_agent)
+    allowed_global, retry_global = request.app.state.voice_global_rate_limiter.check(
+        "voice:sarvam_process_guard"
+    )
+    if not allowed_global:
+        raise RateLimitError(retry_after=retry_global)
+
+
 def get_action_safety_envelope(
     db: M4DatabaseProtocol = Depends(get_db_repo),
 ) -> ActionSafetyEnvelope:
@@ -159,3 +181,19 @@ def get_history_service(
     db: M4DatabaseProtocol = Depends(get_db_repo),
 ) -> HistoryService:
     return HistoryService(db=db)
+
+
+def get_sarvam_client(request: Request) -> SarvamSTTClient:
+    return request.app.state.sarvam_client
+
+
+def get_voice_service(
+    settings: Settings = Depends(get_app_settings),
+    sarvam_client: SarvamSTTClient = Depends(get_sarvam_client),
+    envelope: ActionSafetyEnvelope = Depends(get_action_safety_envelope),
+) -> VoiceService:
+    return VoiceService(
+        settings=settings,
+        sarvam_client=sarvam_client,
+        envelope=envelope,
+    )
