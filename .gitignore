@@ -1,13 +1,30 @@
 
+# Python & Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+.venv/
+venv/
+env/
 
+# Environment & Secrets
 .env
 .env.*
 !.env.example
-.venv/
-venv/
-__pycache__/
-*.pyc
-.pytest_cache/
+*.pem
+*.key
+
+# Local Databases & Test Caches
 *.db
 *.sqlite
 *.sqlite3
+.pytest_cache/
+.coverage
+htmlcov/
+
+# OS & Editor files
+.DS_Store
+.vscode/
+.idea/
