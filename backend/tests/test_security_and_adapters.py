@@ -309,7 +309,7 @@ def test_bare_number_and_dmy_date_hallucinations_rejected(tmp_path: Path, monkey
 
     monkeypatch.setattr(httpx.Client, "post", fake_post)
 
-    app = create_app(settings=settings)
+    app = create_app(settings=settings, ai_engine=TemporaryM1AIEngine(settings=settings))
     with TestClient(app) as test_client:
         headers = auth_headers(test_client, "ag1", "ag1-test-password")
         resp = test_client.post(

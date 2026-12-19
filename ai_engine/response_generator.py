@@ -7,6 +7,7 @@ across English (en), Telugu (te), and Hindi (hi).
 
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping, Optional, Sequence, Union
 
 from pydantic import ValidationError
@@ -44,6 +45,9 @@ class ResponseValidationError(ValueError):
     """Raised when ``respond`` receives invalid intent or language inputs."""
 
 
+_DEVANAGARI_SCRIPT_RE = re.compile(r"[\u0900-\u097F]")
+_TELUGU_SCRIPT_RE = re.compile(r"[\u0C00-\u0C7F]")
+
 _DRAFT_SYSTEM_INSTRUCTION = """You are drafting a polite, concise client reminder message for a financial agent using FINTRIX.
 
 Strict rules:
@@ -51,8 +55,31 @@ Strict rules:
 - Do NOT alter numbers, currency amounts, or dates.
 - Do NOT promise or imply guaranteed returns or recommend financial products.
 - Do NOT claim the message has already been sent.
-- Write ONLY the message body in the requested target language.
+- Write ONLY the message body strictly in the requested target language script.
+- When the target language is Telugu (te), write the entire greeting, body, and closing in natural Telugu script (e.g., "నమస్కారం" or "ప్రియమైన"). NEVER use Hindi/Devanagari script or words such as "प्रिय" or "नमस्ते". Keep standard English financial terms/IDs (e.g., SIP, POL003, FINTRIX), client names, numbers, and dates accurate.
+- When the target language is Hindi (hi), write strictly in Devanagari script and NEVER mix Telugu script.
+- When the target language is English (en), write strictly in English and NEVER mix Devanagari or Telugu script.
 """
+
+
+def _is_draft_language_valid(
+    draft_text: str,
+    draft_language: SupportedLanguage,
+    *,
+    client_name: str,
+) -> bool:
+    """Validate that a generated draft adheres to the requested target language script."""
+    cleaned = draft_text or ""
+    if client_name:
+        cleaned = cleaned.replace(client_name, " ")
+    has_devanagari = bool(_DEVANAGARI_SCRIPT_RE.search(cleaned))
+    has_telugu = bool(_TELUGU_SCRIPT_RE.search(cleaned))
+
+    if draft_language == SupportedLanguage.TELUGU:
+        return has_telugu and not has_devanagari
+    if draft_language == SupportedLanguage.HINDI:
+        return has_devanagari and not has_telugu
+    return not has_devanagari and not has_telugu
 
 
 def _validate_language(language: Union[str, SupportedLanguage]) -> SupportedLanguage:
@@ -110,8 +137,14 @@ def _build_draft_prompt(
             )
 
     lang_names = {"en": "English", "te": "Telugu", "hi": "Hindi"}
+    script_notes = {
+        "en": "Write in natural English only.",
+        "te": "Write strictly in Telugu script (e.g., 'నమస్కారం' or 'ప్రియమైన'); do NOT include any Hindi/Devanagari words like 'प्रिय' or 'नमस्ते'.",
+        "hi": "Write strictly in Hindi Devanagari script (e.g., 'नमस्ते' or 'प्रिय'); do NOT include any Telugu script.",
+    }
     return (
         f"Target language: {lang_names[draft_lang.value]} ({draft_lang.value})\n"
+        f"Language rule: {script_notes[draft_lang.value]}\n"
         "Verified facts:\n" + "\n".join(fact_lines)
     )
 
@@ -142,7 +175,12 @@ def _generate_verified_draft(
 
     safety_out = validate_generated_output(generated_draft, language=response_language)
     facts_ok = verify_response_against_evidence(generated_draft, evidence)
-    if not safety_out.allowed or not facts_ok:
+    lang_ok = _is_draft_language_valid(
+        generated_draft,
+        draft_language,
+        client_name=evidence.client.name if evidence.client else "",
+    )
+    if not safety_out.allowed or not facts_ok or not lang_ok:
         return build_draft_response(
             evidence,
             response_language=response_language,

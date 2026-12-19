@@ -6,6 +6,7 @@ import {
   checkHealth,
   createTask,
   fetchClients,
+  fetchTasks,
   loginAgent,
   transcribeVoiceAudio,
 } from './api/client.js';
@@ -13,6 +14,97 @@ import { ChatPanel, LANGUAGE_OPTIONS } from './components/ChatPanel.jsx';
 import { ClientList } from './components/ClientList.jsx';
 import { BrandLockup, MoonIcon, SunIcon } from './components/Icons.jsx';
 import { LoginPanel } from './components/LoginPanel.jsx';
+import { ScheduledTasksPanel } from './components/ScheduledTasksPanel.jsx';
+
+const SESSION_STORAGE_KEY = 'fintrix-session';
+
+function parseJwtExpiryMs(token) {
+  try {
+    const parts = String(token || '').split('.');
+    if (parts.length !== 3) {
+      return null;
+    }
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const json = atob(base64);
+    const payload = JSON.parse(json);
+    return typeof payload?.exp === 'number' ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+function readInitialSession() {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) {
+      return null;
+    }
+    const raw = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw);
+    if (!parsed?.accessToken || !parsed?.agent?.agent_id) {
+      window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      return null;
+    }
+    const jwtExpMs = parseJwtExpiryMs(parsed.accessToken);
+    const storedExp = typeof parsed.expiresAt === 'number' ? parsed.expiresAt : null;
+    const effectiveExp =
+      jwtExpMs !== null && storedExp !== null
+        ? Math.min(jwtExpMs, storedExp)
+        : (jwtExpMs ?? storedExp);
+    if (effectiveExp !== null && effectiveExp <= Date.now()) {
+      window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      return null;
+    }
+    return {
+      accessToken: parsed.accessToken,
+      agent: parsed.agent,
+      expiresAt: effectiveExp,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function persistSession(nextSession) {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) {
+      return;
+    }
+    if (!nextSession || !nextSession.accessToken || !nextSession.agent?.agent_id) {
+      window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      return;
+    }
+    window.sessionStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({
+        accessToken: nextSession.accessToken,
+        agent: nextSession.agent,
+        expiresAt: nextSession.expiresAt ?? null,
+      })
+    );
+  } catch {
+    // Ignore storage access restrictions.
+  }
+}
+
+function buildDeterministicTaskRequestId(agentId, clientId, due, note) {
+  const normalizedNote = String(note || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+  const seed = `${agentId || ''}|${clientId || ''}|${due || ''}|${normalizedNote}`;
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const hex = (hash >>> 0).toString(16).padStart(8, '0');
+  const cleanAgent = String(agentId || 'ag').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const cleanClient = String(clientId || 'cl').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  return `ui-cb-${cleanAgent}-${cleanClient}-${due}-${hex}`;
+}
 
 function readInitialTheme() {
   try {
@@ -29,7 +121,7 @@ function readInitialTheme() {
 export default function App() {
   const [theme, setTheme] = useState(readInitialTheme);
   const [backendHealth, setBackendHealth] = useState(null);
-  const [session, setSession] = useState(null);
+  const [session, setSession] = useState(readInitialSession);
 
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState('');
@@ -38,6 +130,10 @@ export default function App() {
   const [clientsLoading, setClientsLoading] = useState(false);
   const [clientsError, setClientsError] = useState('');
   const [selectedClientId, setSelectedClientId] = useState(null);
+
+  const [tasks, setTasks] = useState([]);
+  const [tasksLoading, setTasksLoading] = useState(false);
+  const [tasksError, setTasksError] = useState('');
 
   const [language, setLanguage] = useState('en');
   const manualLanguageRef = useRef(false);
@@ -128,12 +224,15 @@ export default function App() {
     stopSpeaking();
     cancelRecording();
     contextVersionRef.current += 1;
+    persistSession(null);
     setSession(null);
     setPreviewMode(false);
     setPreviewSamples([]);
     setSimulateNextChatError(false);
     setClients([]);
     setSelectedClientId(null);
+    setTasks([]);
+    setTasksError('');
     setLanguage('en');
     manualLanguageRef.current = false;
     setMessages([]);
@@ -141,6 +240,38 @@ export default function App() {
     setAskError('');
     setLoginError(notice);
   }, []);
+
+  const loadTasks = useCallback(
+    async (accessToken, { isPreview = false } = {}) => {
+      if (!accessToken || (import.meta.env.DEV && isPreview)) {
+        return;
+      }
+      const versionAtStart = contextVersionRef.current;
+      setTasksLoading(true);
+      setTasksError('');
+      try {
+        const data = await fetchTasks(accessToken);
+        if (contextVersionRef.current !== versionAtStart) {
+          return;
+        }
+        setTasks(Array.isArray(data?.tasks) ? data.tasks : []);
+      } catch (err) {
+        if (contextVersionRef.current !== versionAtStart) {
+          return;
+        }
+        if (err instanceof ApiError && err.status === 401) {
+          handleSignOut('Your session expired. Please sign in again.');
+          return;
+        }
+        setTasksError(err?.message || 'Failed to load scheduled tasks.');
+      } finally {
+        if (contextVersionRef.current === versionAtStart) {
+          setTasksLoading(false);
+        }
+      }
+    },
+    [handleSignOut]
+  );
 
   const loadClients = useCallback(
     async (accessToken, { isPreview = false, agentId = null, simulateError = false } = {}) => {
@@ -224,6 +355,35 @@ export default function App() {
     }
   }, [handleEnterPreview]);
 
+  // Hydrate clients and scheduled tasks automatically when an active JWT session is restored on reload.
+  useEffect(() => {
+    if (!session?.accessToken || previewMode) {
+      return;
+    }
+    if (session.expiresAt && session.expiresAt <= Date.now()) {
+      handleSignOut('Your session expired. Please sign in again.');
+      return;
+    }
+    loadClients(session.accessToken);
+    loadTasks(session.accessToken);
+  }, [session?.accessToken, previewMode, loadClients, loadTasks, handleSignOut]);
+
+  // Automatically clear session if JWT expiry is reached while idle.
+  useEffect(() => {
+    if (!session?.expiresAt || previewMode) {
+      return;
+    }
+    const remainingMs = session.expiresAt - Date.now();
+    if (remainingMs <= 0) {
+      handleSignOut('Your session expired. Please sign in again.');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      handleSignOut('Your session expired. Please sign in again.');
+    }, Math.min(remainingMs, 2147483647));
+    return () => window.clearTimeout(timer);
+  }, [session?.expiresAt, previewMode, handleSignOut]);
+
   async function handleLogin(username, password) {
     setLoginLoading(true);
     setLoginError('');
@@ -233,16 +393,26 @@ export default function App() {
       setPreviewMode(false);
       setPreviewSamples([]);
       setSimulateNextChatError(false);
-      setSession({
+      const jwtExpMs = parseJwtExpiryMs(auth.access_token);
+      const fallbackExpMs =
+        typeof auth.expires_in === 'number' ? Date.now() + auth.expires_in * 1000 : null;
+      const nextSession = {
         accessToken: auth.access_token,
         agent: auth.agent,
-      });
+        expiresAt:
+          jwtExpMs !== null && fallbackExpMs !== null
+            ? Math.min(jwtExpMs, fallbackExpMs)
+            : (jwtExpMs ?? fallbackExpMs),
+      };
+      persistSession(nextSession);
+      setSession(nextSession);
       setSelectedClientId(null);
+      setTasks([]);
+      setTasksError('');
       setLanguage('en');
       manualLanguageRef.current = false;
       setMessages([]);
       setAskError('');
-      await loadClients(auth.access_token);
     } catch (err) {
       setLoginError(err?.message || 'Sign in failed. Please check your credentials.');
     } finally {
@@ -379,8 +549,13 @@ export default function App() {
     if (!session?.accessToken || !callbackPreview) {
       return;
     }
-    const requestId = `ui-${session.agent.agent_id}-${callbackPreview.client_id}-${messageId}`;
     const due = callbackPreview.due || '2027-01-09';
+    const requestId = buildDeterministicTaskRequestId(
+      session.agent.agent_id,
+      callbackPreview.client_id,
+      due,
+      callbackPreview.note
+    );
     try {
       const result =
         import.meta.env.DEV && previewMode
@@ -411,6 +586,14 @@ export default function App() {
               : m
           )
         );
+        if (import.meta.env.DEV && previewMode && result.task) {
+          setTasks((prev) => {
+            const exists = prev.some((t) => t.task_id === result.task.task_id);
+            return exists ? prev : [result.task, ...prev];
+          });
+        } else {
+          await loadTasks(session.accessToken);
+        }
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -545,19 +728,27 @@ export default function App() {
       </header>
 
       <main className="workspace-grid">
-        <ClientList
-          clients={clients}
-          selectedClientId={selectedClientId}
-          onSelectClient={handleSelectClient}
-          isLoading={clientsLoading}
-          errorMessage={clientsError}
-          onRetry={() =>
-            loadClients(session.accessToken, {
-              isPreview: previewMode,
-              agentId: session.agent.agent_id,
-            })
-          }
-        />
+        <div className="sidebar-stack">
+          <ClientList
+            clients={clients}
+            selectedClientId={selectedClientId}
+            onSelectClient={handleSelectClient}
+            isLoading={clientsLoading}
+            errorMessage={clientsError}
+            onRetry={() =>
+              loadClients(session.accessToken, {
+                isPreview: previewMode,
+                agentId: session.agent.agent_id,
+              })
+            }
+          />
+          <ScheduledTasksPanel
+            tasks={tasks}
+            isLoading={tasksLoading}
+            errorMessage={tasksError}
+            onRefresh={() => loadTasks(session.accessToken, { isPreview: previewMode })}
+          />
+        </div>
 
         <ChatPanel
           selectedClient={selectedClient}

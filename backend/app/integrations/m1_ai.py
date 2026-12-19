@@ -10,11 +10,14 @@ returned by M1 and enforces timeout/error fallback to deterministic verified tem
 from __future__ import annotations
 
 import importlib
+import inspect
 import json
 import re
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Protocol
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Protocol, Union
 
 import httpx
 
@@ -44,6 +47,43 @@ _LANGUAGE_MAP = {
 }
 
 _ALLOWED_DECISIONS = {"answer", "clarify", "unavailable", "refuse", "draft", "confirm"}
+
+_M3_TO_M1_INTENT: Dict[str, str] = {
+    "sip_lookup": "get_sip_details",
+    "insurance_lookup": "get_policy_details",
+    "client_summary": "get_client_summary",
+    "general_lookup": "get_client_summary",
+    "draft_message": "draft_message",
+    "schedule_callback": "create_followup",
+    "create_followup": "create_followup",
+    "unsafe_guarantee": "unsupported_advice",
+    "unsafe_risk_recommendation": "unsupported_advice",
+    "unsafe_product_selection": "unsupported_advice",
+    "unsupported_advice": "unsupported_advice",
+    "unknown": "unknown",
+}
+
+
+class _DisabledGeminiClient:
+    """Offline stub ensuring tests without GEMINI_API_KEY do not load root .env."""
+
+    def __init__(self, model: str = "gemini-3.5-flash-lite") -> None:
+        self.model = model
+
+    def generate_text(self, *args: Any, **kwargs: Any) -> str:
+        from ai_engine.gemini_client import GeminiConfigError
+
+        raise GeminiConfigError("GEMINI_API_KEY is not configured in application settings.")
+
+    def generate_json(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        from ai_engine.gemini_client import GeminiConfigError
+
+        raise GeminiConfigError("GEMINI_API_KEY is not configured in application settings.")
+
+    def generate_structured_json(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        from ai_engine.gemini_client import GeminiConfigError
+
+        raise GeminiConfigError("GEMINI_API_KEY is not configured in application settings.")
 
 
 @dataclass
@@ -84,6 +124,9 @@ class M1AIEngineProtocol(Protocol):
         intent: ParsedIntent,
         matches: List[Dict[str, Any]],
         language: str = "en",
+        *,
+        active_agent_id: Optional[str] = None,
+        query_text: Optional[str] = None,
     ) -> AIRawResponse: ...
 
 
@@ -98,15 +141,47 @@ def format_date_human(iso_date: Optional[str]) -> Optional[str]:
         return None
     try:
         parsed = datetime.strptime(iso_date, "%Y-%m-%d")
-        return parsed.strftime("%-d %B %Y")
+        return f"{parsed.day} {parsed.strftime('%B %Y')}"
     except ValueError:
         return iso_date
 
 
-def format_inr(amount: Optional[int]) -> str:
+def format_inr(amount: Optional[Union[int, float]]) -> str:
     if amount is None:
         return "unavailable"
-    return f"₹{amount:,}"
+    numeric = float(amount)
+    if numeric.is_integer():
+        return f"₹{int(round(numeric)):,}"
+    return f"₹{numeric:,.2f}"
+
+
+def _unwrap_model_payload(raw: Any) -> Any:
+    """Convert Pydantic v2/v1 models into plain dictionaries cleanly."""
+    if hasattr(raw, "model_dump") and callable(raw.model_dump):
+        return raw.model_dump(mode="json")
+    if hasattr(raw, "dict") and callable(raw.dict):
+        return raw.dict()
+    return raw
+
+
+def _extract_iso_date_from_text(text: str) -> Optional[str]:
+    match = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", text or "")
+    return match.group(1) if match else None
+
+
+def _extract_requested_risk_from_text(text: str) -> Optional[str]:
+    lower = (text or "").lower()
+    if any(k in lower for k in ("high risk", "high-risk", "aggressive", "small cap", "small-cap")):
+        return "high"
+    return None
+
+
+def _callable_accepts_kwarg(fn: Any, kwarg: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return kwarg in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
 
 
 def normalize_parsed_intent(
@@ -114,33 +189,50 @@ def normalize_parsed_intent(
     raw_text: str,
     language: str,
 ) -> ParsedIntent:
-    """Normalize either a dict or ParsedIntent returned by M1 `parse()`."""
+    """Normalize either a Pydantic model, dict, or ParsedIntent returned by M1 `parse()`."""
     if isinstance(raw, ParsedIntent):
         if not raw.raw_text:
             raw.raw_text = raw_text
+        if not raw.due_date:
+            raw.due_date = _extract_iso_date_from_text(raw.raw_text)
+        if not raw.requested_risk:
+            raw.requested_risk = _extract_requested_risk_from_text(raw.raw_text)
         return raw
 
+    raw = _unwrap_model_payload(raw)
     if not isinstance(raw, dict) or not raw.get("intent"):
         raise ValueError("M1 parse() returned invalid or empty intent payload.")
 
     draft_lang = raw.get("draft_language")
+    resolved_text = str(raw.get("raw_text") or raw_text)
+    requested_risk = (
+        str(raw["requested_risk"]).strip().lower()
+        if raw.get("requested_risk")
+        else _extract_requested_risk_from_text(resolved_text)
+    )
+    due_date = (
+        str(raw["due_date"]).strip()
+        if raw.get("due_date")
+        else _extract_iso_date_from_text(resolved_text)
+    )
     return ParsedIntent(
         intent=str(raw["intent"]).strip().lower(),
         client_name=str(raw["client_name"]).strip() if raw.get("client_name") else None,
         town=str(raw["town"]).strip() if raw.get("town") else None,
         draft_language=normalize_language_code(str(draft_lang)) if draft_lang else normalize_language_code(language),
-        raw_text=str(raw.get("raw_text") or raw_text),
-        requested_risk=str(raw["requested_risk"]).strip().lower() if raw.get("requested_risk") else None,
-        due_date=str(raw["due_date"]).strip() if raw.get("due_date") else None,
+        raw_text=resolved_text,
+        requested_risk=requested_risk,
+        due_date=due_date,
         fallback_used=bool(raw.get("fallback_used", False)),
     )
 
 
 def normalize_ai_response(raw: Any) -> AIRawResponse:
-    """Normalize either a dict or AIRawResponse returned by M1 `respond()`."""
+    """Normalize either a Pydantic model, dict, or AIRawResponse returned by M1 `respond()`."""
     if isinstance(raw, AIRawResponse):
         return raw
 
+    raw = _unwrap_model_payload(raw)
     if not isinstance(raw, dict):
         raise ValueError("M1 respond() did not return a dict or AIRawResponse.")
 
@@ -156,35 +248,63 @@ def normalize_ai_response(raw: Any) -> AIRawResponse:
     draft: Optional[Dict[str, Any]] = None
     if isinstance(raw_draft, dict) and raw_draft.get("message"):
         draft = dict(raw_draft)
+        if not draft.get("language") and draft.get("target_language"):
+            draft["language"] = draft["target_language"]
     elif isinstance(raw_draft, str) and raw_draft.strip():
         draft = {"message": raw_draft.strip()}
 
+    fallback_used = bool(raw.get("fallback_used", False))
     return AIRawResponse(
         decision=decision,
         reply=reply,
         evidence=evidence,
         draft=draft,
-        fallback_used=bool(raw.get("fallback_used", False)),
-        reduced_functionality=bool(raw.get("reduced_functionality", False)),
+        fallback_used=fallback_used,
+        reduced_functionality=bool(raw.get("reduced_functionality", fallback_used)),
     )
 
 
 class M1ModuleAdapter:
-    """Adapter wrapping an external M1 `ai_engine` module (dict or dataclass outputs)."""
+    """Adapter wrapping the real M1 `ai_engine` module (Pydantic, dict, or dataclass outputs)."""
 
     integration_mode = "m1_ai_engine_module"
 
-    def __init__(self, target: Any, fallback_engine: "TemporaryM1AIEngine") -> None:
+    def __init__(
+        self,
+        target: Any,
+        fallback_engine: "TemporaryM1AIEngine",
+        settings: Optional[Settings] = None,
+    ) -> None:
         self._target = target
         self._fallback = fallback_engine
+        self._settings = settings
+
+    def _build_gemini_client(self) -> Any:
+        if self._settings is None:
+            return None
+        if not self._settings.is_gemini_configured:
+            return _DisabledGeminiClient(model=self._settings.gemini_model)
+        from ai_engine.config import AIConfig
+        from ai_engine.gemini_client import GeminiClient
+
+        ai_cfg = AIConfig(
+            gemini_api_key=self._settings.gemini_api_key,
+            gemini_model=self._settings.gemini_model,
+            timeout_seconds=float(self._settings.gemini_timeout_seconds),
+        )
+        return GeminiClient(config=ai_cfg)
 
     def parse(self, text: str, language: str = "en") -> ParsedIntent:
         try:
-            raw = self._target.parse(text, language)
+            if _callable_accepts_kwarg(self._target.parse, "client"):
+                raw = self._target.parse(text, language, client=self._build_gemini_client())
+            else:
+                raw = self._target.parse(text, language)
             return normalize_parsed_intent(raw, raw_text=text, language=language)
         except Exception as exc:
-            logger.warning("External M1 parse() failed (%s); falling back", type(exc).__name__)
+            logger.warning("M1 parse() failed (%s); using deterministic parse fallback", type(exc).__name__)
             parsed = self._fallback.parse(text, language)
+            parsed.intent = _M3_TO_M1_INTENT.get(parsed.intent, parsed.intent)
             parsed.fallback_used = True
             return parsed
 
@@ -193,8 +313,14 @@ class M1ModuleAdapter:
         intent: ParsedIntent,
         matches: List[Dict[str, Any]],
         language: str = "en",
+        *,
+        active_agent_id: Optional[str] = None,
+        query_text: Optional[str] = None,
     ) -> AIRawResponse:
-        if not matches:
+        mapped_intent = _M3_TO_M1_INTENT.get(intent.intent, intent.intent)
+        accepts_agent = _callable_accepts_kwarg(self._target.respond, "active_agent_id")
+
+        if not accepts_agent and not matches:
             return AIRawResponse(
                 decision="unavailable",
                 reply="I could not find an authorised client record matching your request.",
@@ -204,20 +330,51 @@ class M1ModuleAdapter:
                 reduced_functionality=intent.fallback_used,
             )
 
+        prepared_matches: List[Dict[str, Any]] = []
+        for match in matches:
+            copy_match = dict(match)
+            if accepts_agent:
+                # Server-side ownership verification only; ignore any caller-supplied authorization flags.
+                record_agent = copy_match.get("agent_id")
+                copy_match["authorized"] = bool(
+                    active_agent_id and record_agent and str(record_agent) == str(active_agent_id)
+                )
+            prepared_matches.append(copy_match)
+
         try:
             intent_arg: Any = {
-                "intent": intent.intent,
+                "intent": mapped_intent,
                 "client_name": intent.client_name,
                 "town": intent.town,
                 "draft_language": intent.draft_language,
-                "requested_risk": intent.requested_risk,
-                "due_date": intent.due_date,
-                "raw_text": intent.raw_text,
             }
-            raw = self._target.respond(intent_arg, matches, language)
-            return normalize_ai_response(raw)
+            if not accepts_agent:
+                intent_arg["requested_risk"] = intent.requested_risk
+                intent_arg["due_date"] = intent.due_date
+                intent_arg["raw_text"] = intent.raw_text
+                raw = self._target.respond(intent_arg, prepared_matches, language)
+            else:
+                kwargs: Dict[str, Any] = {
+                    "active_agent_id": active_agent_id,
+                    "query_text": query_text if query_text is not None else intent.raw_text,
+                }
+                if _callable_accepts_kwarg(self._target.respond, "client"):
+                    kwargs["client"] = self._build_gemini_client()
+                raw = self._target.respond(intent_arg, prepared_matches, language, **kwargs)
+            normalized = normalize_ai_response(raw)
+            if normalized.decision == "draft" and isinstance(normalized.draft, dict) and not normalized.draft.get("language"):
+                normalized.draft["language"] = normalize_language_code(intent.draft_language or language)
+            if any(tag in normalized.reply for tag in ("Template fallback", "టెంప్లేట్ ఫాల్‌బ్యాక్", "टेम्पलेट फ़ॉलबैक")):
+                normalized.fallback_used = True
+                normalized.reduced_functionality = True
+            if intent.fallback_used and not normalized.fallback_used:
+                normalized.fallback_used = True
+                normalized.reduced_functionality = True
+            return normalized
         except Exception as exc:
-            logger.warning("External M1 respond() failed (%s); using deterministic fallback", type(exc).__name__)
+            logger.warning("M1 respond() failed (%s); using M1 fallback", type(exc).__name__)
+            if hasattr(self._target, "build_fallback_response"):
+                raise
             return self._fallback.build_deterministic_response(
                 intent=intent,
                 client=matches[0],
@@ -338,6 +495,9 @@ class TemporaryM1AIEngine:
         intent: ParsedIntent,
         matches: List[Dict[str, Any]],
         language: str = "en",
+        *,
+        active_agent_id: Optional[str] = None,
+        query_text: Optional[str] = None,
     ) -> AIRawResponse:
         """Generate response from verified matches, calling Gemini when configured."""
         target_lang = normalize_language_code(language)
@@ -680,15 +840,30 @@ class TemporaryM1AIEngine:
 
 
 def load_m1_engine(settings: Settings) -> M1AIEngineProtocol:
-    """Load M1's AI engine if available in `ai_engine/`, otherwise return the isolated M3 double."""
+    """Load the real M1 AI engine from `ai_engine/`, failing closed in production."""
+    is_prod = settings.app_env.strip().lower() == "production"
+    repo_root = str(Path(__file__).resolve().parents[3])
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+
     fallback = TemporaryM1AIEngine(settings=settings)
     try:
         m1_mod = importlib.import_module("ai_engine")
-        if hasattr(m1_mod, "parse") and hasattr(m1_mod, "respond"):
-            logger.info("Loaded external M1 ai_engine module")
-            return M1ModuleAdapter(target=m1_mod, fallback_engine=fallback)
-    except ImportError:
-        pass
+    except ImportError as exc:
+        if is_prod:
+            raise RuntimeError(
+                "M1 AI engine module ('ai_engine') could not be imported in production."
+            ) from exc
+        logger.info("Initializing M1 AI engine integration (mode=temporary_m3_ai_double)")
+        return fallback
 
+    if hasattr(m1_mod, "parse") and hasattr(m1_mod, "respond"):
+        logger.info("Loaded real M1 ai_engine module (mode=m1_ai_engine_module)")
+        return M1ModuleAdapter(target=m1_mod, fallback_engine=fallback, settings=settings)
+
+    if is_prod:
+        raise RuntimeError(
+            "M1 AI engine module ('ai_engine') is missing parse/respond; temporary AI double is forbidden in production."
+        )
     logger.info("Initializing M1 AI engine integration (mode=temporary_m3_ai_double)")
     return fallback

@@ -10,7 +10,9 @@ dict hydration of `sip_records` and `insurance_policies`) without changing M3 se
 from __future__ import annotations
 
 import importlib
+import os
 import sqlite3
+import sys
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -214,6 +216,8 @@ class M4RepositoryAdapter:
             "amount_inr": record.get("amount_inr"),
             "next_due": record.get("next_due"),
             "status": str(record.get("status") or "active"),
+            "created_at": record.get("created_at"),
+            "updated_at": record.get("updated_at"),
         }
 
     @staticmethod
@@ -230,6 +234,8 @@ class M4RepositoryAdapter:
             "premium_inr": record.get("premium_inr"),
             "renewal_date": record.get("renewal_date"),
             "status": str(record.get("status") or "active"),
+            "created_at": record.get("created_at"),
+            "updated_at": record.get("updated_at"),
         }
 
     @staticmethod
@@ -247,9 +253,12 @@ class M4RepositoryAdapter:
         raw_id = row.get("client_id") or row.get("id")
         if not isinstance(raw_id, str) or not raw_id.strip():
             raise M4IntegrationError("M4 client record missing valid 'client_id' field.")
-        for key in ("name", "town"):
-            if not isinstance(row.get(key), str) or not row[key].strip():
-                raise M4IntegrationError(f"M4 client record missing valid '{key}' field.")
+        if not isinstance(row.get("name"), str) or not row["name"].strip():
+            raise M4IntegrationError("M4 client record missing valid 'name' field.")
+        raw_town = row.get("town")
+        if raw_town is not None and not isinstance(raw_town, str):
+            raise M4IntegrationError("M4 client record missing valid 'town' field.")
+        town_val = raw_town.strip() if isinstance(raw_town, str) and raw_town.strip() else None
 
         client_id = raw_id.strip()
         raw_sips = row.get("sip_records")
@@ -268,12 +277,19 @@ class M4RepositoryAdapter:
                 raise M4IntegrationError("M4 client 'insurance_policies' must be a list.")
             policies = [self._validate_policy_record(item) for item in raw_policies]
 
+        row_agent = row.get("agent_id")
+        if row_agent is not None and str(row_agent).strip() != str(agent_id).strip():
+            raise M4IntegrationError("M4 client record ownership mismatch for active agent.")
+
         return {
             "client_id": client_id,
+            "agent_id": agent_id,
             "name": row["name"].strip(),
-            "town": row["town"].strip(),
+            "town": town_val,
             "risk_preference": str(row.get("risk_preference") or row.get("risk") or "low"),
             "preferred_language": str(row.get("preferred_language") or "en"),
+            "created_at": row.get("created_at"),
+            "updated_at": row.get("updated_at"),
             "sip_records": sips,
             "insurance_policies": policies,
         }
@@ -360,14 +376,21 @@ class M4RepositoryAdapter:
         request_id: str,
         idempotency_key: str,
     ) -> Tuple[Dict[str, Any], bool]:
-        result = self._target.create_task(
-            agent_id=agent_id,
-            client_id=client_id,
-            due=due,
-            note=note,
-            request_id=request_id,
-            idempotency_key=idempotency_key,
-        )
+        try:
+            result = self._target.create_task(
+                agent_id=agent_id,
+                client_id=client_id,
+                due=due,
+                note=note,
+                request_id=request_id,
+                idempotency_key=idempotency_key,
+            )
+        except IdempotencyConflictError:
+            raise
+        except Exception as exc:
+            if getattr(exc, "code", None) == "idempotency_conflict" or type(exc).__name__.endswith("IdempotencyConflictError"):
+                raise IdempotencyConflictError(str(exc)) from exc
+            raise
         if not isinstance(result, tuple) or len(result) != 2 or not isinstance(result[1], bool):
             raise M4IntegrationError("M4 create_task must return a (task_dict, duplicate_bool) tuple.")
         return self._validate_task_record(result[0]), result[1]
@@ -465,7 +488,7 @@ class TemporaryM4SQLiteRepository:
         self._initialize_schema_and_seed()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
         return conn
@@ -898,8 +921,10 @@ class TemporaryM4SQLiteRepository:
         """Insert a confirmed callback task idempotently inside a transaction."""
         now_iso = datetime.now(timezone.utc).isoformat()
         task_id = f"TSK-{uuid.uuid4().hex[:8].upper()}"
+        normalized_note = " ".join((note or "").strip().split()).lower()
 
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute(
                 """
                 SELECT f.task_id, f.client_id, c.name AS client_name, f.due, f.note, f.status, f.request_id, f.created_at
@@ -913,6 +938,20 @@ class TemporaryM4SQLiteRepository:
             if existing:
                 self._assert_idempotency_payload_matches(existing, client_id, due, note)
                 return self._row_to_task(existing), True
+
+            pending_candidates = conn.execute(
+                """
+                SELECT f.task_id, f.client_id, c.name AS client_name, f.due, f.note, f.status, f.request_id, f.created_at
+                FROM followups f
+                JOIN clients c ON c.client_id = f.client_id AND c.agent_id = f.agent_id
+                WHERE f.agent_id = ? AND f.client_id = ? AND f.due = ? AND LOWER(f.status) = 'pending'
+                ORDER BY f.created_at ASC
+                """,
+                (agent_id, client_id, due),
+            ).fetchall()
+            for candidate in pending_candidates:
+                if " ".join((candidate["note"] or "").strip().split()).lower() == normalized_note:
+                    return self._row_to_task(candidate), True
 
             try:
                 conn.execute(
@@ -1116,6 +1155,10 @@ class TemporaryM4SQLiteRepository:
 def load_m4_repository(settings: Settings) -> M4DatabaseProtocol:
     """Load M4's repository from `database/`; fail closed in production if unavailable."""
     is_prod = settings.app_env.strip().lower() == "production"
+    repo_root = str(Path(__file__).resolve().parents[3])
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+
     try:
         m4_mod = importlib.import_module("database")
     except ImportError as exc:
@@ -1127,7 +1170,25 @@ def load_m4_repository(settings: Settings) -> M4DatabaseProtocol:
         return TemporaryM4SQLiteRepository(db_path=settings.database_path, settings=settings)
 
     if hasattr(m4_mod, "get_repository") and callable(m4_mod.get_repository):
-        repo = m4_mod.get_repository(settings.database_path)
+        saved_env: Dict[str, Optional[str]] = {}
+        is_test = settings.app_env.strip().lower() == "test"
+        if is_test:
+            for env_key, attr in (
+                ("DEMO_AG1_PASSWORD", "demo_ag1_password"),
+                ("DEMO_AG2_PASSWORD", "demo_ag2_password"),
+                ("DEMO_AG3_PASSWORD", "demo_ag3_password"),
+            ):
+                saved_env[env_key] = os.environ.get(env_key)
+                os.environ[env_key] = getattr(settings, attr)
+        try:
+            repo = m4_mod.get_repository(settings.database_path)
+        finally:
+            if is_test:
+                for env_key, prev_val in saved_env.items():
+                    if prev_val is None:
+                        os.environ.pop(env_key, None)
+                    else:
+                        os.environ[env_key] = prev_val
         logger.info("Loaded external M4 database module via database.get_repository")
         return M4RepositoryAdapter(repo)
 

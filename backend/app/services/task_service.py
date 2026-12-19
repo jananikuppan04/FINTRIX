@@ -76,7 +76,7 @@ class TaskService:
         )
 
         message = (
-            "Callback task already scheduled for this request_id (duplicate prevented)."
+            "Callback task already scheduled (duplicate prevented)."
             if duplicate_prevented
             else "Callback task scheduled and saved."
         )

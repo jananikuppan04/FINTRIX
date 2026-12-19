@@ -9,20 +9,24 @@ function parseEvidenceItem(rawEvidence, client) {
 
   let sourceLabel = fieldName ? `${recordId} (${fieldName})` : text;
   let updatedDate = null;
+  let createdDate = null;
 
   if (client) {
     const sip = client.sip_records?.find((s) => s.sip_id === recordId);
     if (sip) {
       sourceLabel = `${sip.fund_name || 'SIP Record'} · ${fieldName || 'sip_records'}`;
       updatedDate = sip.updated_at ?? null;
+      createdDate = sip.created_at ?? null;
     } else {
       const policy = client.insurance_policies?.find((p) => p.policy_id === recordId);
       if (policy) {
         sourceLabel = `${policy.policy_name || 'Insurance Policy'} · ${fieldName || 'insurance_policies'}`;
         updatedDate = policy.updated_at ?? null;
+        createdDate = policy.created_at ?? null;
       } else if (client.client_id === recordId) {
         sourceLabel = `Client Profile (${client.name}) · ${fieldName || 'record'}`;
         updatedDate = client.updated_at ?? null;
+        createdDate = client.created_at ?? null;
       }
     }
   }
@@ -32,6 +36,7 @@ function parseEvidenceItem(rawEvidence, client) {
     recordId,
     sourceLabel,
     updatedDate,
+    createdDate,
   };
 }
 
@@ -91,10 +96,22 @@ export function EvidenceCapsule({ evidence, decision, client }) {
               <div>
                 <span className="detail-label">Source:</span> <span>{item.sourceLabel}</span>
               </div>
-              <div>
-                <span className="detail-label">Updated Date:</span>{' '}
-                <span>{item.updatedDate || 'Not provided'}</span>
-              </div>
+              {item.updatedDate ? (
+                <div>
+                  <span className="detail-label">Updated Date:</span> <span>{item.updatedDate}</span>
+                </div>
+              ) : item.createdDate ? (
+                <div>
+                  <span className="detail-label">Recorded Date:</span>{' '}
+                  <span>{item.createdDate}</span>{' '}
+                  <span className="muted-copy small">(No separate update timestamp)</span>
+                </div>
+              ) : (
+                <div>
+                  <span className="detail-label">Timestamp:</span>{' '}
+                  <span className="muted-copy">Unavailable in source record</span>
+                </div>
+              )}
             </div>
           ))}
         </div>

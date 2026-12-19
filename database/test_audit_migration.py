@@ -1,10 +1,11 @@
+"""Verify audit_logs integrity and foreign-key ownership using an isolated temp DB."""
 
-import sqlite3
+from __future__ import annotations
+
 from pathlib import Path
 
-DB_DIR = Path(__file__).resolve().parent
-DB_PATH = DB_DIR / "fintrix.db"
-BACKUP_PATH = DB_DIR / "fintrix_backup_before_audit_migration.db"
+from database.connection import get_connection
+from database.seed import seed_database
 
 TABLES = {
     "clients": ("client_id", "CREATE"),
@@ -14,112 +15,48 @@ TABLES = {
     "consent": ("consent_id", "CONSENT_RECORDED"),
 }
 
-conn = sqlite3.connect(DB_PATH)
-conn.row_factory = sqlite3.Row
-backup = sqlite3.connect(BACKUP_PATH)
-backup.row_factory = sqlite3.Row
 
-try:
-    print("AUDIT MIGRATION INTEGRITY TEST")
-    print("--------------------------------")
+def test_audit_log_references_and_ownership_integrity(tmp_path: Path) -> None:
+    """All seeded audit log entries reference valid records owned by the logged agent."""
+    db_path = tmp_path / "audit_integrity.db"
+    seed_database(db_path)
 
-    audits = conn.execute(
-        "SELECT * FROM audit_logs ORDER BY audit_id"
-    ).fetchall()
+    conn = get_connection(db_path)
+    try:
+        audits = conn.execute("SELECT * FROM audit_logs ORDER BY audit_id").fetchall()
+        assert len(audits) == 50
 
-    old_audits = backup.execute(
-        "SELECT * FROM audit_logs ORDER BY audit_id"
-    ).fetchall()
-
-    print("Current audit records:", len(audits))
-    print("Backup audit records:", len(old_audits))
-
-    assert len(audits) == 50
-    assert len(old_audits) == 50
-
-    # Verify audit IDs, timestamps and details were preserved.
-    preserved = all(
-        (new["audit_id"], new["created_at"], new["details"])
-        == (old["audit_id"], old["created_at"], old["details"])
-        for new, old in zip(audits, old_audits)
-    )
-
-    print("IDs, timestamps and details preserved:", preserved)
-    assert preserved
-
-    total_valid = 0
-    total_ownership_errors = 0
-
-    for table, (pk, expected_action) in TABLES.items():
-        rows = conn.execute(
-            """
-            SELECT audit_id, action, table_name, record_id,
-                   client_id, agent_id
-            FROM audit_logs
-            WHERE table_name = ?
-            ORDER BY audit_id
-            """,
-            (table,)
-        ).fetchall()
-
-        valid = 0
-        ownership_errors = 0
-
-        for row in rows:
-            target = conn.execute(
-                f"""
-                SELECT client_id
-                FROM {table}
-                WHERE {pk} = ?
-                """,
-                (row["record_id"],)
-            ).fetchone()
-
-            if target is None:
-                continue
-
-            valid += 1
-
-            client = conn.execute(
+        total_valid = 0
+        for table, (pk, expected_action) in TABLES.items():
+            rows = conn.execute(
                 """
-                SELECT agent_id
-                FROM clients
-                WHERE client_id = ?
+                SELECT audit_id, action, table_name, record_id, client_id, agent_id
+                FROM audit_logs
+                WHERE table_name = ?
+                ORDER BY audit_id
                 """,
-                (row["client_id"],)
-            ).fetchone()
+                (table,),
+            ).fetchall()
+            assert len(rows) == 10
 
-            if (
-                target["client_id"] != row["client_id"]
-                or client is None
-                or client["agent_id"] != row["agent_id"]
-                or row["action"] != expected_action
-            ):
-                ownership_errors += 1
+            for row in rows:
+                target = conn.execute(
+                    f"SELECT client_id FROM {table} WHERE {pk} = ?",
+                    (row["record_id"],),
+                ).fetchone()
+                assert target is not None
+                assert target["client_id"] == row["client_id"]
 
-        print(
-            f"{table}: {valid}/{len(rows)} valid references; "
-            f"{ownership_errors} errors"
-        )
+                client = conn.execute(
+                    "SELECT agent_id FROM clients WHERE client_id = ?",
+                    (row["client_id"],),
+                ).fetchone()
+                assert client is not None
+                assert client["agent_id"] == row["agent_id"]
+                assert row["action"] == expected_action
+                total_valid += 1
 
-        total_valid += valid
-        total_ownership_errors += ownership_errors
-
-    fk_errors = conn.execute(
-        "PRAGMA foreign_key_check"
-    ).fetchall()
-
-    print("--------------------------------")
-    print("Valid target references:", total_valid, "/ 50")
-    print("Ownership/action errors:", total_ownership_errors)
-    print("Foreign-key violations:", len(fk_errors))
-
-    assert total_valid == 50
-    assert total_ownership_errors == 0
-    assert len(fk_errors) == 0
-
-    print("\nALL AUDIT MIGRATION TESTS PASSED")
-
-finally:
-    conn.close()
-    backup.close()
+        assert total_valid == 50
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        conn.close()

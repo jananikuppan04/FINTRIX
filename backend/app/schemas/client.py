@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -16,9 +16,11 @@ class SIPRecord(BaseModel):
     sip_id: str
     client_id: str
     fund_name: str
-    amount_inr: Optional[int] = None
+    amount_inr: Optional[Union[int, float]] = None
     next_due: Optional[str] = None
     status: str = "active"
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
 
 
 class InsurancePolicyRecord(BaseModel):
@@ -27,9 +29,11 @@ class InsurancePolicyRecord(BaseModel):
     policy_id: str
     client_id: str
     policy_name: str
-    premium_inr: Optional[int] = None
+    premium_inr: Optional[Union[int, float]] = None
     renewal_date: Optional[str] = None
     status: str = "active"
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
 
 
 class ClientSummary(BaseModel):
@@ -37,9 +41,11 @@ class ClientSummary(BaseModel):
 
     client_id: str
     name: str
-    town: str
+    town: Optional[str] = None
     risk_preference: str = "low"
     preferred_language: str = "en"
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
     sip_records: List[SIPRecord] = Field(default_factory=list)
     insurance_policies: List[InsurancePolicyRecord] = Field(default_factory=list)
 

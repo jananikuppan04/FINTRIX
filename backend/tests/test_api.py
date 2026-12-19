@@ -9,6 +9,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.integrations.m1_ai import TemporaryM1AIEngine
 from app.main import create_app
 from tests.conftest import auth_headers
 
@@ -419,7 +420,7 @@ def test_20_gemini_failures_are_handled_safely(tmp_path: Path, monkeypatch) -> N
 
     monkeypatch.setattr(httpx.Client, "post", failing_post)
 
-    app = create_app(settings=settings)
+    app = create_app(settings=settings, ai_engine=TemporaryM1AIEngine(settings=settings))
     with TestClient(app) as test_client:
         headers = auth_headers(test_client, "ag1", "ag1-test-password")
         resp = test_client.post(
@@ -489,7 +490,7 @@ def test_21_generated_incorrect_financial_values_are_rejected(tmp_path: Path, mo
 
     monkeypatch.setattr(httpx.Client, "post", hallucinating_post)
 
-    app = create_app(settings=settings)
+    app = create_app(settings=settings, ai_engine=TemporaryM1AIEngine(settings=settings))
     with TestClient(app) as test_client:
         headers = auth_headers(test_client, "ag1", "ag1-test-password")
         resp = test_client.post(
@@ -574,7 +575,7 @@ def test_24_gemini_rate_limit_429_falls_back_safely(tmp_path: Path, monkeypatch)
 
     monkeypatch.setattr(httpx.Client, "post", rate_limited_post)
 
-    app = create_app(settings=settings)
+    app = create_app(settings=settings, ai_engine=TemporaryM1AIEngine(settings=settings))
     with TestClient(app) as test_client:
         headers = auth_headers(test_client, "ag1", "ag1-test-password")
         resp = test_client.post(

@@ -163,3 +163,53 @@ def test_verify_response_against_evidence_catches_hallucinations() -> None:
     assert verify_response_against_evidence(
         "Hello Ravi Kumar, your ₹5,000 SIP is due on Jan 10, 2027.", ev
     ) is True
+
+
+def test_fractional_paise_rupee_amounts_validated_without_truncation() -> None:
+    """Fractional rupee amounts (5000.75, 0.99) must match exact evidence tokens and reject truncation."""
+    frac_sip = {
+        "client_id": "C001",
+        "agent_id": "AG1",
+        "authorized": True,
+        "name": "Ravi Kumar",
+        "town": "Medchal",
+        "sips": [
+            {
+                "sip_id": "SIP_FRAC",
+                "amount_inr": 5000.75,
+                "next_due": "2027-02-01",
+                "status": "active",
+            }
+        ],
+        "policies": [
+            {
+                "policy_id": "POL_FRAC",
+                "premium_inr": 0.99,
+                "renewal_date": "2027-03-01",
+                "status": "active",
+            }
+        ],
+    }
+    ev = validate_and_resolve_evidence(
+        "get_sip_details",
+        [frac_sip],
+    )
+    assert ev.status == EvidenceStatus.OK
+    assert verify_response_against_evidence(
+        "Ravi Kumar has an active SIP of ₹5,000.75 due on 1 February 2027.", ev
+    ) is True
+    assert verify_response_against_evidence(
+        "Ravi Kumar has an active SIP of ₹5,000 due on 1 February 2027.", ev
+    ) is False
+
+    pol_ev = validate_and_resolve_evidence(
+        "get_policy_details",
+        [frac_sip],
+    )
+    assert pol_ev.status == EvidenceStatus.OK
+    assert verify_response_against_evidence(
+        "Policy premium is ₹0.99 renewing on 1 March 2027.", pol_ev
+    ) is True
+    assert verify_response_against_evidence(
+        "Policy premium is ₹0.50 renewing on 1 March 2027.", pol_ev
+    ) is False

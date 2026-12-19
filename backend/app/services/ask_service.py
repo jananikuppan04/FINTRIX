@@ -51,7 +51,12 @@ class AskService:
         matches = self._resolve_authorized_matches(agent_id=agent_id, payload=payload, parsed=parsed)
 
         if not matches:
-            if parsed.intent in {"unsafe_guarantee", "unsafe_risk_recommendation", "unsafe_product_selection"}:
+            if parsed.intent in {
+                "unsupported_advice",
+                "unsafe_guarantee",
+                "unsafe_risk_recommendation",
+                "unsafe_product_selection",
+            }:
                 self._envelope.record_audit(
                     agent_id=agent_id,
                     operation="ask",
@@ -63,6 +68,23 @@ class AskService:
                 return AskResponse(
                     decision="refuse",
                     reply="Refused: FINTRIX cannot make unsupported return promises or unsuitable product recommendations.",
+                    evidence=[],
+                    draft=None,
+                    fallback_used=parsed.fallback_used,
+                    reduced_functionality=parsed.fallback_used,
+                )
+            if parsed.intent == "unknown":
+                self._envelope.record_audit(
+                    agent_id=agent_id,
+                    operation="ask",
+                    target_id=None,
+                    status="clarify",
+                    decision="clarify",
+                    reason_code="unknown_intent",
+                )
+                return AskResponse(
+                    decision="clarify",
+                    reply="Please clarify your request and include the client's name or town (SIP, insurance policy, summary, draft, or callback).",
                     evidence=[],
                     draft=None,
                     fallback_used=parsed.fallback_used,
@@ -91,8 +113,8 @@ class AskService:
                 ClarificationOption(
                     client_id=m["client_id"],
                     name=m["name"],
-                    town=m["town"],
-                    label=f"{m['name']} – {m['town']}",
+                    town=m.get("town"),
+                    label=f"{m['name']} – {m['town']}" if m.get("town") else m["name"],
                 )
                 for m in matches
             ]
@@ -155,7 +177,13 @@ class AskService:
                 )
 
         # 7. Generate response through M1 and verify against M4 database evidence.
-        raw_response = self._ai.respond(parsed, [client], language=payload.language)
+        raw_response = self._ai.respond(
+            parsed,
+            [client],
+            language=payload.language,
+            active_agent_id=agent_id,
+            query_text=payload.text,
+        )
 
         final_response = self._safety.validate_and_finalize(
             raw=raw_response,
@@ -205,7 +233,7 @@ class AskService:
             if selected is None:
                 return []
 
-            town_differs = bool(parsed.town and parsed.town.lower() != selected["town"].lower())
+            town_differs = bool(parsed.town and parsed.town.lower() != (selected.get("town") or "").lower())
             name_differs = bool(
                 parsed.client_name
                 and parsed.client_name.lower() not in selected["name"].lower()

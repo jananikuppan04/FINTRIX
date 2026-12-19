@@ -7,7 +7,9 @@ PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS agents (
     agent_id TEXT PRIMARY KEY,
+    username TEXT UNIQUE,
     agent_name TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'distributor',
     email TEXT UNIQUE,
     phone TEXT,
     password_hash TEXT,
@@ -150,6 +152,7 @@ CREATE TABLE IF NOT EXISTS followups (
     client_id TEXT NOT NULL,
     agent_id TEXT NOT NULL,
     request_id TEXT NOT NULL,
+    idempotency_key TEXT UNIQUE,
     task_description TEXT,
     scheduled_date TEXT,
     status TEXT NOT NULL DEFAULT 'PENDING'
@@ -202,11 +205,18 @@ CREATE TABLE IF NOT EXISTS risk_profiles (
 CREATE TABLE IF NOT EXISTS consent (
     consent_id TEXT PRIMARY KEY,
     client_id TEXT NOT NULL,
+    agent_id TEXT,
     consent_type TEXT NOT NULL
         CHECK (consent_type IN ('SMS','WHATSAPP','EMAIL','CALL','OTHER')),
+    channel TEXT,
     is_granted INTEGER NOT NULL
         CHECK (is_granted IN (0,1)),
+    voice_recording_consent INTEGER NOT NULL DEFAULT 0
+        CHECK (voice_recording_consent IN (0,1)),
+    third_party_asr_consent INTEGER NOT NULL DEFAULT 0
+        CHECK (third_party_asr_consent IN (0,1)),
     recorded_at TEXT NOT NULL,
+    updated_at TEXT,
     source TEXT,
     revoked_at TEXT,
     FOREIGN KEY (client_id) REFERENCES clients(client_id)
@@ -240,8 +250,11 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     agent_id TEXT,
     client_id TEXT,
     action TEXT NOT NULL,
-    table_name TEXT NOT NULL,
+    table_name TEXT NOT NULL DEFAULT 'api_event',
     record_id TEXT,
+    status TEXT NOT NULL DEFAULT 'ok',
+    decision TEXT NOT NULL DEFAULT 'allow',
+    reason_code TEXT NOT NULL DEFAULT 'ok',
     details TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
 

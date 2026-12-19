@@ -1,52 +1,39 @@
+"""Test whether SQLite rejects incorrect customer-agent ownership using an isolated temp DB."""
 
-"""Test whether SQLite rejects incorrect customer-agent ownership."""
+from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
 
-DB_PATH = Path(__file__).resolve().parent / "fintrix.db"
+import pytest
 
-conn = sqlite3.connect(DB_PATH)
+from database.connection import get_connection
+from database.seed import seed_database
 
-try:
-    conn.execute("PRAGMA foreign_keys = ON")
 
-    client = conn.execute(
-        "SELECT client_id, agent_id FROM clients LIMIT 1"
-    ).fetchone()
+def test_sqlite_rejects_incorrect_customer_agent_ownership(tmp_path: Path) -> None:
+    """Inserting an interaction with mismatched (client_id, agent_id) raises IntegrityError."""
+    db_path = tmp_path / "ownership_test.db"
+    seed_database(db_path)
 
-    if client is None:
-        raise RuntimeError("No customers found in database.")
-
-    wrong_agent = conn.execute(
-        "SELECT agent_id FROM agents WHERE agent_id != ? LIMIT 1",
-        (client[1],)
-    ).fetchone()
-
-    if wrong_agent is None:
-        raise RuntimeError("No second agent available for testing.")
-
-    conn.execute("SAVEPOINT ownership_test")
-
+    conn = get_connection(db_path)
     try:
-        conn.execute(
-            """
-            INSERT INTO interactions
-            (interaction_id, client_id, agent_id, interaction_type)
-            VALUES (?, ?, ?, ?)
-            """,
-            ("TEST_OWNERSHIP", client[0], wrong_agent[0], "CALL")
-        )
+        client = conn.execute("SELECT client_id, agent_id FROM clients LIMIT 1").fetchone()
+        assert client is not None
 
-        print("FAILED: Incorrect ownership was accepted.")
+        wrong_agent = conn.execute(
+            "SELECT agent_id FROM agents WHERE agent_id != ? LIMIT 1",
+            (client["agent_id"],),
+        ).fetchone()
+        assert wrong_agent is not None
 
-    except sqlite3.IntegrityError as error:
-        print("PASSED: Incorrect ownership rejected by SQLite.")
-        print("Reason:", error)
-
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                """
+                INSERT INTO interactions (interaction_id, client_id, agent_id, interaction_type)
+                VALUES (?, ?, ?, ?)
+                """,
+                ("TEST_OWNERSHIP", client["client_id"], wrong_agent["agent_id"], "CALL"),
+            )
     finally:
-        conn.execute("ROLLBACK TO ownership_test")
-        conn.execute("RELEASE ownership_test")
-
-finally:
-    conn.close()
+        conn.close()

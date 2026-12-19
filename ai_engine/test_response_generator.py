@@ -352,3 +352,47 @@ def test_respond_validates_bad_language_and_intent_shape() -> None:
 
     with pytest.raises(ResponseValidationError):
         respond({"bad": "shape"}, [], "en")
+
+
+def test_telugu_draft_rejects_devanagari_mixing_across_conversation_languages() -> None:
+    """Mixed Devanagari words in a Telugu draft trigger clean Telugu template fallback."""
+    c001 = [r for r in _demo_records() if r["id"] == "C001"]
+    contaminated = "प्रिय రవి కుమార్, మీ నెలవారీ ₹5,000 SIP తేదీ 10 జనవరి 2027 నాడు చెల్లించవలసి ఉంది."
+    clean_telugu = "ప్రియమైన Ravi Kumar గారు, మీ తదుపరి ₹5,000 SIP వాయిదా తేదీ 10 జనవరి 2027."
+
+    for conv_lang in ("en", "hi", "te"):
+        # Contaminated Devanagari draft must be rejected and replaced by safe Telugu fallback.
+        resp_bad = respond(
+            ParsedIntent(
+                intent="draft_message",
+                client_name="Ravi Kumar",
+                town="Medchal",
+                draft_language="te",
+            ),
+            c001,
+            conv_lang,
+            client=_make_mock_gemini_client(reply_text=contaminated),
+            active_agent_id="AG1",
+        )
+        assert resp_bad.decision == ResponseDecision.DRAFT
+        assert resp_bad.draft is not None
+        assert "प्रिय" not in resp_bad.draft
+        assert any("\u0C00" <= ch <= "\u0C7F" for ch in resp_bad.draft)
+        assert not any("\u0900" <= ch <= "\u097F" for ch in resp_bad.draft)
+        assert "₹5,000" in resp_bad.draft
+
+        # Valid pure-Telugu draft (even with Latin client name & IDs) is preserved across en/hi/te conversations.
+        resp_ok = respond(
+            ParsedIntent(
+                intent="draft_message",
+                client_name="Ravi Kumar",
+                town="Medchal",
+                draft_language="te",
+            ),
+            c001,
+            conv_lang,
+            client=_make_mock_gemini_client(reply_text=clean_telugu),
+            active_agent_id="AG1",
+        )
+        assert resp_ok.decision == ResponseDecision.DRAFT
+        assert resp_ok.draft == clean_telugu

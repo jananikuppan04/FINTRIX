@@ -16,7 +16,7 @@ const DEMO_AGENTS = {
   ag2: {
     agent_id: 'AG2',
     username: 'ag2',
-    name: 'Meera Nair',
+    name: 'Priya Nair',
     role: 'distributor',
   },
 };

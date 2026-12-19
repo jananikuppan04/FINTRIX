@@ -27,6 +27,8 @@ def to_client_summary(record: Dict[str, Any]) -> ClientSummary:
         town=record["town"],
         risk_preference=record.get("risk_preference", "low"),
         preferred_language=record.get("preferred_language", "en"),
+        created_at=record.get("created_at"),
+        updated_at=record.get("updated_at"),
         sip_records=[SIPRecord(**sip) for sip in record.get("sip_records", [])],
         insurance_policies=[
             InsurancePolicyRecord(**pol) for pol in record.get("insurance_policies", [])

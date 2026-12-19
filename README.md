@@ -833,6 +833,142 @@ sequenceDiagram
 
 ---
 
+# 🛠️ Integrated Setup, Startup & Verification Guide
+
+All five FINTRIX modules (`ai_engine/`, `frontend/`, `backend/`, `database/`, `voice/`) are integrated on the shared FastAPI + SQLite + Gemini + React/Vite architecture:
+
+- **M1 (`ai_engine/`)**: Gemini AI Engine (`google-genai`, intent extraction, deterministic financial safety gate, Evidence Capsule grounding validator, multilingual templates/fallback).
+- **M2 (`frontend/`)**: React + Vite web application (`LoginPanel`, `ClientList`, `ScheduledTasksPanel`, `ChatPanel`, `EvidenceCapsule`, mobile-responsive layout).
+- **M3 (`backend/`)**: FastAPI server (`app.main:app`) integrating M1 (`m1_ai_engine_module`) and M4 (`m4_database_module`), JWT auth, rate limiting, audit logging, and safety validation.
+- **M4 (`database/`)**: SQLite repository (`database/fintrix.db`, paise-to-rupee precision, 100-client synthetic dataset, agent-scoped ownership, transaction-safe semantic duplicate callback prevention, consent defaults).
+- **M5 (`voice/`)**: Browser Web Speech API (`SpeechRecognition` STT + `SpeechSynthesis` TTS) and bounded audio capture utilities (`voice/index.js`).
+
+## 1. Prerequisites
+
+- **Python:** 3.11+ (tested on Python 3.11.0 with `.venv`)
+- **Node.js:** 20+ and **npm**
+- **Browser:** Google Chrome / Chromium (for Web Speech API STT & SpeechSynthesis TTS)
+- **API Key:** Valid Google Gemini API key (configured server-side only)
+
+## 2. Dependency Installation
+
+From the repository root (`FINTRIX/`):
+
+```powershell
+# Create and activate virtual environment (if not already present)
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+# Install M1 AI Engine and M3 Backend Python dependencies
+.\.venv\Scripts\python.exe -m pip install -r ai_engine/requirements.txt -r backend/requirements.txt
+.\.venv\Scripts\python.exe -m pip check
+
+# Install M2 Frontend dependencies
+Push-Location frontend
+npm ci
+Pop-Location
+```
+
+## 3. Environment Configuration & Gemini API Setup
+
+1. Copy `.env.example` to `.env` at the repository root and configure your Gemini key server-side:
+
+```env
+GEMINI_API_KEY=<your-gemini-api-key>
+GEMINI_MODEL=gemini-3.5-flash-lite
+```
+
+2. Optional backend overrides (`backend/.env.example`) control `APP_ENV`, `DATABASE_PATH` (defaults cleanly to `database/fintrix.db`), `JWT_SECRET_KEY` (required ≥32 chars in `production`), `ALLOWED_ORIGINS`, and `SARVAM_ENABLED`.
+3. **Security Notes:**
+   - Never expose `GEMINI_API_KEY`, `JWT_SECRET_KEY`, `.env`, or `database/*.db` in client code or Git commits.
+   - Only the Python backend (`ai_engine/` inside FastAPI) communicates with Gemini.
+   - **Sarvam code-mixed audio transcription remains disabled by default (`SARVAM_ENABLED=false`)** until explicit customer consent & provider credentials are configured.
+
+## 4. SQLite Database Initialization
+
+Initialize (or verify) the shared SQLite database with the official 100-client synthetic demo dataset without overwriting existing data:
+
+```powershell
+.\.venv\Scripts\python.exe -c "from database import get_repository; repo = get_repository('database/fintrix.db'); print('healthy:', repo.health_check())"
+```
+
+Verify Gemini connectivity (optional standalone smoke check):
+
+```powershell
+.\.venv\Scripts\python.exe -m ai_engine.test_gemini
+```
+
+## 5. Starting the Application
+
+Run the backend and frontend in two separate terminals from the repository root:
+
+**Terminal 1 — FastAPI Backend (`http://127.0.0.1:8000`):**
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn --app-dir backend app.main:app --host 127.0.0.1 --port 8000
+```
+
+- Swagger API docs: `http://127.0.0.1:8000/docs`
+- Health check (`integrations.m1_ai == "m1_ai_engine_module"`, `integrations.m4_database == "m4_database_module"`): `http://127.0.0.1:8000/api/health`
+
+**Terminal 2 — React + Vite Frontend (`http://127.0.0.1:5173`):**
+
+```powershell
+Push-Location frontend
+npm run dev -- --host 127.0.0.1 --port 5173
+```
+
+The Vite dev server proxies `/api/*` directly to `http://127.0.0.1:8000`.
+
+## 6. Synthetic Demo Login & Multilingual Usage
+
+Sign in at `http://127.0.0.1:5173` using synthetic demo agent accounts configured via `DEMO_AG1_PASSWORD` / `DEMO_AG2_PASSWORD` / `DEMO_AG3_PASSWORD` (default local development passwords in `backend/app/config.py`):
+
+| Username | Agent ID | Profile Name | Accessible Synthetic Demo Clients |
+|---|---|---|---|
+| `ag1` | `AG1` | Arun Sharma | `C001` Ravi Kumar (Medchal, `SIP001` ₹5,000), `C002` Ravi Kumar (Warangal, `SIP002` ₹3,000), `C003` Fatima (`POL003` ₹12,000) |
+| `ag2` | `AG2` | Priya Nair | `C004` Anita (Hyderabad, hidden from `AG1`) |
+| `ag3` | `AG3` | Vikram Rao | `AG3`-assigned clients only |
+
+### English, Telugu & Hindi Voice Usage
+
+- Select **English (`en`)**, **తెలుగు (`te`)**, or **हिन्दी (`hi`)** from the top language selector.
+- Click **Tap to speak** to capture speech via the browser Web Speech API (`en-IN`, `te-IN`, `hi-IN`).
+- Recognized speech populates the editable question composer **and never auto-submits** — review/edit text and press **Send**.
+- Click **Listen** on an assistant response or **Listen Draft** on a message preview to play audio via browser Speech Synthesis, and **Stop Audio** to cancel playback.
+- If the microphone is unavailable or denied, typed input remains fully functional.
+
+## 7. Running All Test Suites
+
+Run automated verification from the repository root (`FINTRIX/`):
+
+```powershell
+# M1 AI Engine unit & safety tests
+.\.venv\Scripts\python.exe -m pytest ai_engine -v
+
+# M4 Database integration & unittest suites
+.\.venv\Scripts\python.exe -m pytest database -v
+.\.venv\Scripts\python.exe -m unittest database/test_database.py -v
+
+# M3 Backend API, security & real M1+M4 integration suite
+Push-Location backend; ..\.venv\Scripts\python.exe -m pytest -v; Pop-Location
+
+# M2 Frontend unit tests & production build
+Push-Location frontend; npm test; npm run build; Pop-Location
+
+# M5 Voice unit tests
+node --test voice/voice.test.mjs
+```
+
+## 8. Known Limitations
+
+- **Voice dependency on browser APIs:** Speech-to-text and text-to-speech rely on Chrome's online Web Speech API (`SpeechRecognition`) and installed OS/browser regional voices; **offline voice recognition is not supported**.
+- **Sarvam ASR disabled by default:** `SARVAM_ENABLED=false` unless explicitly configured with provider credentials and per-client recording/ASR consent.
+- **No automatic outbound messaging:** Message drafts require agent copy/review and are never automatically sent to WhatsApp/SMS.
+- **Synthetic dataset & dev session storage:** Data contains synthetic demo customers only; browser `sessionStorage` caches the short-lived agent JWT across page refreshes (cleared on sign-out, 401, or expiry) and requires HTTPS in production.
+
+---
+
 # 🌿 GitHub Collaboration
 
 ## Branch Structure

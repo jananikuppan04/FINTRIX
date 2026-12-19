@@ -79,10 +79,33 @@ class FintrixDatabaseTests(unittest.TestCase):
     def test_missing_values_remain_null(self):
         conn = get_connection(self.db_path)
         try:
-            row = conn.execute(
-                "SELECT due_date FROM sip_records WHERE sip_id = 'SIP002'"
+            sip2 = conn.execute(
+                "SELECT sip_amount_paise, due_date FROM sip_records WHERE sip_id = 'SIP002'"
             ).fetchone()
-            self.assertIsNone(row["due_date"])
+            self.assertEqual(sip2["sip_amount_paise"], 300000)
+            self.assertEqual(sip2["due_date"], "2027-01-12")
+
+            pol3 = conn.execute(
+                "SELECT client_id, premium_amount_paise, renewal_date FROM insurance_policies WHERE policy_id = 'POL003'"
+            ).fetchone()
+            self.assertEqual(pol3["client_id"], "C003")
+            self.assertEqual(pol3["premium_amount_paise"], 1200000)
+            self.assertEqual(pol3["renewal_date"], "2027-01-15")
+
+            fatima_sips = conn.execute(
+                "SELECT COUNT(*) FROM sip_records WHERE client_id = 'C003'"
+            ).fetchone()[0]
+            self.assertEqual(fatima_sips, 0)
+
+            sip50 = conn.execute(
+                "SELECT due_date FROM sip_records WHERE sip_id = 'SIP050'"
+            ).fetchone()
+            self.assertIsNone(sip50["due_date"])
+
+            pol1 = conn.execute(
+                "SELECT renewal_date FROM insurance_policies WHERE policy_id = 'POL001'"
+            ).fetchone()
+            self.assertIsNone(pol1["renewal_date"])
         finally:
             conn.close()
 
