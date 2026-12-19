@@ -373,3 +373,74 @@ export async function previewAskAssistant(
     callback_preview: null,
   };
 }
+
+const PREVIEW_TASKS_BY_KEY = new Map();
+
+export async function previewCreateTask(
+  agentId,
+  { client_id, due, note, confirmed, request_id },
+  { delayMs = 300 } = {}
+) {
+  if (delayMs > 0) {
+    await delay(delayMs);
+  }
+  if (!confirmed) {
+    return {
+      status: 'confirmation_required',
+      saved: false,
+      preview: { client_id, due, note },
+    };
+  }
+  const key = `${agentId}:${request_id}`;
+  if (PREVIEW_TASKS_BY_KEY.has(key)) {
+    return {
+      status: 'scheduled',
+      saved: true,
+      duplicate_prevented: true,
+      task: PREVIEW_TASKS_BY_KEY.get(key),
+    };
+  }
+  const task = {
+    task_id: `TASK-${PREVIEW_TASKS_BY_KEY.size + 1}`,
+    agent_id: agentId,
+    client_id,
+    due,
+    note,
+    status: 'pending',
+    request_id,
+  };
+  PREVIEW_TASKS_BY_KEY.set(key, task);
+  return {
+    status: 'scheduled',
+    saved: true,
+    duplicate_prevented: false,
+    task,
+  };
+}
+
+export async function previewTranscribeAudio(
+  { languageCode = 'en-IN', clientRequestId = null },
+  { delayMs = 350 } = {}
+) {
+  if (delayMs > 0) {
+    await delay(delayMs);
+  }
+  const sampleByLang = {
+    'te-IN': 'రవి కుమార్ Medchal SIP వివరాలు చెప్పండి',
+    'hi-IN': 'फ़ातिमा की policy renewal date कब है?',
+    'ta-IN': 'ரவி குமார் account balance எவ்வளவு?',
+    'en-IN': "What is Ravi Kumar's monthly SIP in Medchal?",
+  };
+  return {
+    transcript_id: `VTR-DEV-${Date.now().toString(36).toUpperCase()}`,
+    client_request_id: clientRequestId,
+    transcript: sampleByLang[languageCode] || sampleByLang['en-IN'],
+    detected_language: languageCode || 'en-IN',
+    language_probability: 0.96,
+    provider: 'dev-preview-mock',
+    model: 'saaras:v4-preview',
+    mode: 'codemix',
+    status: 'transcribed',
+    review_required: true,
+  };
+}

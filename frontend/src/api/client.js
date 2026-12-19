@@ -2,10 +2,18 @@
  * FINTRIX M2 — Backend REST API Client
  *
  * Strictly adheres to M3 contracts (`docs/API_CONTRACTS.md`):
- *   - GET  /api/health
- *   - POST /api/login
- *   - GET  /api/clients
- *   - POST /api/ask
+ *   - GET   /api/health
+ *   - POST  /api/login
+ *   - GET   /api/clients
+ *   - GET   /api/sip
+ *   - GET   /api/insurance
+ *   - POST  /api/ask
+ *   - POST  /api/messages/draft
+ *   - POST  /api/tasks
+ *   - GET   /api/tasks
+ *   - PATCH /api/tasks/{task_id}
+ *   - GET   /api/history
+ *   - POST  /api/voice/transcribe
  */
 
 const DEFAULT_BASE_URL =
@@ -54,16 +62,30 @@ async function parseResponseBody(response) {
 
 async function requestJson(
   path,
-  { method = 'GET', token = null, body = undefined, baseUrl = DEFAULT_BASE_URL, fetchImpl = fetch } = {}
+  {
+    method = 'GET',
+    token = null,
+    body = undefined,
+    formData = undefined,
+    baseUrl = DEFAULT_BASE_URL,
+    fetchImpl = fetch,
+  } = {}
 ) {
   const headers = {
     Accept: 'application/json',
   };
-  if (body !== undefined) {
+  if (body !== undefined && formData === undefined) {
     headers['Content-Type'] = 'application/json';
   }
   if (token) {
     headers.Authorization = `Bearer ${token}`;
+  }
+
+  let requestBody;
+  if (formData !== undefined) {
+    requestBody = formData;
+  } else if (body !== undefined) {
+    requestBody = JSON.stringify(body);
   }
 
   let response;
@@ -71,7 +93,7 @@ async function requestJson(
     response = await fetchImpl(buildUrl(path, baseUrl), {
       method,
       headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: requestBody,
     });
   } catch (cause) {
     throw new ApiError(
@@ -195,6 +217,149 @@ export async function askAssistant(token, payload, options = {}) {
     method: 'POST',
     token,
     body: requestBody,
+    ...options,
+  });
+}
+
+/**
+ * Retrieve SIP records scoped to the authenticated agent (`GET /api/sip`).
+ */
+export async function fetchSips(token, clientId = null, options = {}) {
+  if (!token) {
+    throw new ApiError('Authentication required.', { status: 401, code: 'unauthorized' });
+  }
+  const query = clientId ? `?client_id=${encodeURIComponent(clientId)}` : '';
+  return requestJson(`/api/sip${query}`, { method: 'GET', token, ...options });
+}
+
+/**
+ * Retrieve insurance policies scoped to the authenticated agent (`GET /api/insurance`).
+ */
+export async function fetchPolicies(token, clientId = null, options = {}) {
+  if (!token) {
+    throw new ApiError('Authentication required.', { status: 401, code: 'unauthorized' });
+  }
+  const query = clientId ? `?client_id=${encodeURIComponent(clientId)}` : '';
+  return requestJson(`/api/insurance${query}`, { method: 'GET', token, ...options });
+}
+
+/**
+ * Request a personalised message draft (`POST /api/messages/draft`). Never auto-sent.
+ */
+export async function generateMessageDraft(token, payload, options = {}) {
+  if (!token) {
+    throw new ApiError('Authentication required.', { status: 401, code: 'unauthorized' });
+  }
+  return requestJson('/api/messages/draft', {
+    method: 'POST',
+    token,
+    body: {
+      client_id: payload.client_id,
+      language: String(payload.language || 'en').trim().toLowerCase(),
+      topic: payload.topic || 'sip',
+      custom_note: payload.custom_note ?? null,
+    },
+    ...options,
+  });
+}
+
+/**
+ * Create or preview a callback task (`POST /api/tasks`).
+ */
+export async function createTask(token, payload, options = {}) {
+  if (!token) {
+    throw new ApiError('Authentication required.', { status: 401, code: 'unauthorized' });
+  }
+  return requestJson('/api/tasks', {
+    method: 'POST',
+    token,
+    body: {
+      client_id: payload.client_id,
+      due: payload.due,
+      note: payload.note,
+      confirmed: Boolean(payload.confirmed),
+      request_id: payload.request_id,
+    },
+    ...options,
+  });
+}
+
+/**
+ * List callback tasks (`GET /api/tasks`).
+ */
+export async function fetchTasks(token, statusFilter = null, options = {}) {
+  if (!token) {
+    throw new ApiError('Authentication required.', { status: 401, code: 'unauthorized' });
+  }
+  const query = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+  return requestJson(`/api/tasks${query}`, { method: 'GET', token, ...options });
+}
+
+/**
+ * Update a callback task (`PATCH /api/tasks/{task_id}`).
+ */
+export async function updateTask(token, taskId, payload, options = {}) {
+  if (!token) {
+    throw new ApiError('Authentication required.', { status: 401, code: 'unauthorized' });
+  }
+  return requestJson(`/api/tasks/${encodeURIComponent(taskId)}`, {
+    method: 'PATCH',
+    token,
+    body: payload,
+    ...options,
+  });
+}
+
+/**
+ * Fetch agent-scoped activity history (`GET /api/history`).
+ */
+export async function fetchHistory(token, limit = 50, options = {}) {
+  if (!token) {
+    throw new ApiError('Authentication required.', { status: 401, code: 'unauthorized' });
+  }
+  return requestJson(`/api/history?limit=${encodeURIComponent(limit)}`, {
+    method: 'GET',
+    token,
+    ...options,
+  });
+}
+
+/**
+ * Upload recorded audio to M3's Sarvam proxy endpoint (`POST /api/voice/transcribe`).
+ * Returned transcript always requires explicit human review (`review_required: true`).
+ */
+export async function transcribeVoiceAudio(
+  token,
+  { file, fileName = 'fintrix-query.webm', languageCode = 'unknown', clientId = null, clientRequestId = null },
+  options = {}
+) {
+  if (!token) {
+    throw new ApiError('Authentication required.', { status: 401, code: 'unauthorized' });
+  }
+  if (!file) {
+    throw new ApiError('Audio recording file is required.', {
+      status: 422,
+      code: 'validation_error',
+    });
+  }
+
+  const FormDataCtor = options.FormDataImpl || globalThis.FormData;
+  const formData = new FormDataCtor();
+  formData.append('file', file, fileName);
+  if (languageCode) {
+    formData.append('language_code', languageCode);
+  }
+  if (clientId) {
+    formData.append('client_id', clientId);
+  }
+  if (clientRequestId) {
+    formData.append('client_request_id', clientRequestId);
+  }
+
+  return requestJson('/api/voice/transcribe', {
+    method: 'POST',
+    token,
+    formData,
     ...options,
   });
 }

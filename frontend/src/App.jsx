@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, askAssistant, checkHealth, fetchClients, loginAgent } from './api/client.js';
+import { cancelRecording, stopListening, stopSpeaking } from '@voice/index.js';
+import {
+  ApiError,
+  askAssistant,
+  checkHealth,
+  createTask,
+  fetchClients,
+  loginAgent,
+  transcribeVoiceAudio,
+} from './api/client.js';
 import { ChatPanel, LANGUAGE_OPTIONS } from './components/ChatPanel.jsx';
 import { ClientList } from './components/ClientList.jsx';
 import { BrandMark } from './components/Icons.jsx';
@@ -77,11 +86,17 @@ export default function App() {
   }, [selectedClient?.client_id]);
 
   function handleLanguageChange(nextLanguage) {
+    stopListening();
+    stopSpeaking();
+    cancelRecording();
     manualLanguageRef.current = true;
     setLanguage(nextLanguage);
   }
 
   const handleSignOut = useCallback((notice = '') => {
+    stopListening();
+    stopSpeaking();
+    cancelRecording();
     contextVersionRef.current += 1;
     setSession(null);
     setPreviewMode(false);
@@ -210,7 +225,10 @@ export default function App() {
     if (nextId === selectedClientId) {
       return;
     }
-    // Invalidate in-flight requests and clear previous client-specific results immediately.
+    // Stop active voice sessions and clear previous client-specific results immediately.
+    stopListening();
+    stopSpeaking();
+    cancelRecording();
     contextVersionRef.current += 1;
     setSelectedClientId(nextId);
     setMessages([]);
@@ -289,6 +307,8 @@ export default function App() {
 
   async function handleClarificationChoice({ originalQuestion, language: queryLang, option }) {
     // Select the clarified client, clear prior ambiguity results, and preserve the original question.
+    stopListening();
+    stopSpeaking();
     contextVersionRef.current += 1;
     setSelectedClientId(option.client_id);
     setMessages([]);
@@ -300,6 +320,83 @@ export default function App() {
       clientId: option.client_id,
       clientLabel: option.label,
     });
+  }
+
+  async function handleTranscribeAudio({ blob, fileName, languageCode, clientId }) {
+    if (!session?.accessToken) {
+      throw new ApiError('Authentication required.', { status: 401, code: 'unauthorized' });
+    }
+    const clientRequestId = `ui-voice-${session.agent.agent_id}-${Date.now()}`;
+    if (import.meta.env.DEV && previewMode) {
+      const { previewTranscribeAudio } = await import('./dev/previewMock.js');
+      return previewTranscribeAudio({ languageCode, clientRequestId });
+    }
+    try {
+      return await transcribeVoiceAudio(session.accessToken, {
+        file: blob,
+        fileName,
+        languageCode,
+        clientId,
+        clientRequestId,
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleSignOut('Your session expired. Please sign in again.');
+      }
+      throw err;
+    }
+  }
+
+  async function handleConfirmCallback(messageId, callbackPreview) {
+    if (!session?.accessToken || !callbackPreview) {
+      return;
+    }
+    const requestId = `ui-${session.agent.agent_id}-${callbackPreview.client_id}-${messageId}`;
+    const due = callbackPreview.due || '2027-01-09';
+    try {
+      const result =
+        import.meta.env.DEV && previewMode
+          ? await (await import('./dev/previewMock.js')).previewCreateTask(session.agent.agent_id, {
+              client_id: callbackPreview.client_id,
+              due,
+              note: callbackPreview.note,
+              confirmed: true,
+              request_id: requestId,
+            })
+          : await createTask(session.accessToken, {
+              client_id: callbackPreview.client_id,
+              due,
+              note: callbackPreview.note,
+              confirmed: true,
+              request_id: requestId,
+            });
+
+      if (result?.saved) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId
+              ? {
+                  ...m,
+                  callbackStatus: result.duplicate_prevented ? 'Already scheduled' : 'Scheduled',
+                  callbackError: null,
+                }
+              : m
+          )
+        );
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleSignOut('Your session expired. Please sign in again.');
+        return;
+      }
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? { ...m, callbackError: err?.message || 'Unable to schedule callback.' }
+            : m
+        )
+      );
+    }
   }
 
   if (!session) {
@@ -430,6 +527,8 @@ export default function App() {
           onLanguageChange={handleLanguageChange}
           onSubmitQuestion={handleSubmitQuestion}
           onClarificationChoice={handleClarificationChoice}
+          onTranscribeAudio={handleTranscribeAudio}
+          onConfirmCallback={handleConfirmCallback}
           messages={messages}
           isSubmitting={askLoading}
           errorMessage={askError}

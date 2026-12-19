@@ -1,7 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ApiError, askAssistant, checkHealth, fetchClients, loginAgent } from './client.js';
+import {
+  ApiError,
+  askAssistant,
+  checkHealth,
+  createTask,
+  fetchClients,
+  fetchTasks,
+  generateMessageDraft,
+  loginAgent,
+  transcribeVoiceAudio,
+} from './client.js';
 
 function makeMockFetch(handler) {
   const calls = [];
@@ -150,5 +160,112 @@ test('requestJson maps empty-body 500/502/504 proxy errors to backend_unreachabl
       err.status === 500 &&
       err.code === 'internal_error' &&
       err.message === 'Internal database error.'
+  );
+});
+
+test('createTask, fetchTasks, and generateMessageDraft match M3 API contracts and 409 conflict errors', async () => {
+  const { fetchImpl, calls } = makeMockFetch(async (url) => {
+    if (url === '/api/tasks') {
+      return jsonResponse(200, { status: 'scheduled', saved: true, duplicate_prevented: false });
+    }
+    if (url === '/api/tasks?status=pending') {
+      return jsonResponse(200, { agent_id: 'AG1', count: 1, tasks: [{ task_id: 'T1' }] });
+    }
+    return jsonResponse(200, {
+      decision: 'draft',
+      draft: { client_id: 'C001', language: 'te', message: 'Draft', auto_sent: false },
+    });
+  });
+
+  const taskRes = await createTask(
+    'jwt-123',
+    {
+      client_id: 'C003',
+      due: '2027-01-09',
+      note: 'Call Fatima',
+      confirmed: true,
+      request_id: 'req-001',
+    },
+    { fetchImpl }
+  );
+  assert.equal(calls[0].url, '/api/tasks');
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(taskRes.saved, true);
+
+  const listRes = await fetchTasks('jwt-123', 'pending', { fetchImpl });
+  assert.equal(calls[1].url, '/api/tasks?status=pending');
+  assert.equal(listRes.count, 1);
+
+  const draftRes = await generateMessageDraft(
+    'jwt-123',
+    { client_id: 'C001', language: 'te', topic: 'sip' },
+    { fetchImpl }
+  );
+  assert.equal(calls[2].url, '/api/messages/draft');
+  assert.equal(draftRes.draft.auto_sent, false);
+
+  const conflictFetch = makeMockFetch(async () =>
+    jsonResponse(409, { detail: 'Idempotency conflict', code: 'idempotency_conflict' })
+  );
+  await assert.rejects(
+    () =>
+      createTask(
+        'jwt-123',
+        { client_id: 'C003', due: '2027-01-09', note: 'Changed', confirmed: true, request_id: 'req-001' },
+        { fetchImpl: conflictFetch.fetchImpl }
+      ),
+    (err) => err instanceof ApiError && err.status === 409 && err.code === 'idempotency_conflict'
+  );
+});
+
+test('transcribeVoiceAudio sends multipart FormData without JSON Content-Type and handles 403/503 errors', async () => {
+  class MockFormData {
+    constructor() {
+      this.fields = [];
+    }
+    append(name, value, filename) {
+      this.fields.push({ name, value, filename });
+    }
+  }
+
+  const { fetchImpl, calls } = makeMockFetch(async () =>
+    jsonResponse(200, {
+      transcript_id: 'VTR-1',
+      transcript: 'ரவி குமார் account balance',
+      detected_language: 'ta-IN',
+      review_required: true,
+    })
+  );
+
+  const blob = new Blob(['audio'], { type: 'audio/webm' });
+  const res = await transcribeVoiceAudio(
+    'jwt-123',
+    {
+      file: blob,
+      fileName: 'query.webm',
+      languageCode: 'ta-IN',
+      clientId: 'C001',
+      clientRequestId: 'ui-1',
+    },
+    { fetchImpl, FormDataImpl: MockFormData }
+  );
+
+  assert.equal(calls[0].url, '/api/voice/transcribe');
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer jwt-123');
+  assert.equal(calls[0].init.headers['Content-Type'], undefined);
+  assert.equal(calls[0].init.body.fields[0].name, 'file');
+  assert.equal(res.review_required, true);
+
+  const disabledFetch = makeMockFetch(async () =>
+    jsonResponse(503, { detail: 'Sarvam STT disabled', code: 'voice_provider_disabled' })
+  );
+  await assert.rejects(
+    () =>
+      transcribeVoiceAudio(
+        'jwt-123',
+        { file: blob, languageCode: 'te-IN' },
+        { fetchImpl: disabledFetch.fetchImpl, FormDataImpl: MockFormData }
+      ),
+    (err) => err instanceof ApiError && err.status === 503 && err.code === 'voice_provider_disabled'
   );
 });

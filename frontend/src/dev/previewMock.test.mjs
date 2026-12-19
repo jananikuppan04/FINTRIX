@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 
 import {
   previewAskAssistant,
+  previewCreateTask,
   previewFetchClients,
   previewLogin,
+  previewTranscribeAudio,
 } from './previewMock.js';
 
 test('previewFetchClients enforces AG1 vs AG2 client isolation', async () => {
@@ -82,4 +84,26 @@ test('previewAskAssistant returns answer, clarify, draft, refuse, and unavailabl
     () => previewAskAssistant('AG1', { text: 'test', language: 'en' }, { simulateError: true, delayMs: 0 }),
     /Simulated assistant API error/
   );
+});
+
+test('previewCreateTask preserves idempotency and previewTranscribeAudio requires review', async () => {
+  const first = await previewCreateTask(
+    'AG1',
+    { client_id: 'C003', due: '2027-01-09', note: 'Call Fatima', confirmed: true, request_id: 'req-1' },
+    { delayMs: 0 }
+  );
+  assert.equal(first.saved, true);
+  assert.equal(first.duplicate_prevented, false);
+
+  const retry = await previewCreateTask(
+    'AG1',
+    { client_id: 'C003', due: '2027-01-09', note: 'Call Fatima', confirmed: true, request_id: 'req-1' },
+    { delayMs: 0 }
+  );
+  assert.equal(retry.saved, true);
+  assert.equal(retry.duplicate_prevented, true);
+
+  const voice = await previewTranscribeAudio({ languageCode: 'ta-IN' }, { delayMs: 0 });
+  assert.equal(voice.review_required, true);
+  assert.equal(voice.detected_language, 'ta-IN');
 });

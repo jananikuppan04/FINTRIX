@@ -171,3 +171,36 @@ export function ChevronIcon({ expanded = false, size = 14 }) {
     </svg>
   );
 }
+
+export function MicIcon({ size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <rect x="7.5" y="2.5" width="5" height="9" rx="2.5" stroke="currentColor" strokeWidth="1.7" />
+      <path
+        d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.7M7.3 17.7h5.4"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function VolumeIcon({ size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M4 8.2h3l4.2-3.4v10.4L7 11.8H4V8.2Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M14.2 7.2a4.3 4.3 0 0 1 0 5.6M16.4 5.2a7 7 0 0 1 0 9.6"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}

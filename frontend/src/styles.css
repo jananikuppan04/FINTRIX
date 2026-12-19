@@ -953,7 +953,7 @@ button:disabled {
   gap: 8px;
 }
 
-/* Composer */
+/* Composer & Voice Controls */
 .chat-composer {
   border-top: 1px solid var(--border);
   padding: 14px 18px;
@@ -961,6 +961,103 @@ button:disabled {
   gap: 10px;
   background: var(--bg-card);
   border-radius: 0 0 var(--radius-card) var(--radius-card);
+}
+
+.voice-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.voice-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.voice-btn {
+  padding: 7px 12px;
+  font-size: 13px;
+}
+
+.interim-pill {
+  font-size: 12.5px;
+  color: var(--emerald-secondary);
+  background: var(--bg-success);
+  border: 1px solid #bfe6d6;
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+
+.voice-notice {
+  font-size: 12.5px;
+  color: var(--navy-primary);
+  background: var(--bg-info);
+  border: 1px solid var(--border-info);
+  border-radius: var(--radius-input);
+  padding: 7px 11px;
+}
+
+.suggestion-bar {
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-input);
+  padding: 8px 11px;
+  display: grid;
+  gap: 6px;
+}
+
+.suggestion-bar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.suggestion-bar-row .secondary-btn {
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+.response-header-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.voice-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--bg-card);
+  color: var(--navy-primary);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.voice-inline-btn:hover:not(:disabled) {
+  border-color: var(--emerald-primary);
+  background: var(--bg-success);
+}
+
+.voice-inline-btn.active {
+  background: var(--bg-danger);
+  color: var(--text-danger);
+  border-color: var(--border-danger);
+}
+
+.callback-confirmed-badge {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--emerald-secondary);
 }
 
 .composer-footer {
