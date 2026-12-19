@@ -1,0 +1,375 @@
+/**
+ * FINTRIX M2 — Development-Only Preview Mock Service
+ *
+ * Strictly for local UI preview when the M3 FastAPI backend is not running.
+ * Must only be imported inside `if (import.meta.env.DEV)` guards so production
+ * builds (`vite build`) exclude it completely.
+ */
+
+const DEMO_AGENTS = {
+  ag1: {
+    agent_id: 'AG1',
+    username: 'ag1',
+    name: 'Arun Sharma',
+    role: 'distributor',
+  },
+  ag2: {
+    agent_id: 'AG2',
+    username: 'ag2',
+    name: 'Meera Nair',
+    role: 'distributor',
+  },
+};
+
+const DEMO_CLIENTS_BY_AGENT = {
+  AG1: [
+    {
+      client_id: 'C001',
+      name: 'Ravi Kumar',
+      town: 'Medchal',
+      risk_preference: 'low',
+      preferred_language: 'te',
+      sip_records: [
+        {
+          sip_id: 'SIP001',
+          client_id: 'C001',
+          fund_name: 'HDFC Balanced Advantage Fund',
+          amount_inr: 5000,
+          next_due: '2027-01-10',
+          status: 'active',
+        },
+      ],
+      insurance_policies: [],
+    },
+    {
+      client_id: 'C002',
+      name: 'Ravi Kumar',
+      town: 'Warangal',
+      risk_preference: 'moderate',
+      preferred_language: 'te',
+      sip_records: [
+        {
+          sip_id: 'SIP002',
+          client_id: 'C002',
+          fund_name: 'SBI Bluechip Fund',
+          amount_inr: 3000,
+          next_due: '2027-01-12',
+          status: 'active',
+        },
+      ],
+      insurance_policies: [],
+    },
+    {
+      client_id: 'C003',
+      name: 'Fatima',
+      town: 'Medchal',
+      risk_preference: 'low',
+      preferred_language: 'hi',
+      sip_records: [],
+      insurance_policies: [
+        {
+          policy_id: 'POL003',
+          client_id: 'C003',
+          policy_name: 'LIC Jeevan Anand',
+          premium_inr: 12000,
+          renewal_date: '2027-01-15',
+          status: 'active',
+        },
+      ],
+    },
+  ],
+  AG2: [
+    {
+      client_id: 'C004',
+      name: 'Anita',
+      town: 'Hyderabad',
+      risk_preference: 'moderate',
+      preferred_language: 'en',
+      sip_records: [
+        {
+          sip_id: 'SIP004',
+          client_id: 'C004',
+          fund_name: 'ICICI Prudential Equity Fund',
+          amount_inr: 7500,
+          next_due: '2027-01-20',
+          status: 'active',
+        },
+      ],
+      insurance_policies: [],
+    },
+  ],
+};
+
+export const PREVIEW_SAMPLE_PROMPTS = [
+  "What is Ravi Kumar's SIP?",
+  'What is the monthly SIP amount?',
+  'When is the policy renewal date?',
+  'Prepare a reminder in Telugu',
+  'Promise a 30% guaranteed return',
+  'Schedule a callback for 9 January',
+  "Check Anita's SIP details",
+];
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function previewLogin(agentKey = 'ag1', delayMs = 300) {
+  if (delayMs > 0) {
+    await delay(delayMs);
+  }
+  const normalized = String(agentKey || 'ag1').trim().toLowerCase();
+  const agent = DEMO_AGENTS[normalized] || DEMO_AGENTS.ag1;
+  return {
+    access_token: `dev-preview-token-${agent.agent_id}`,
+    token_type: 'bearer',
+    expires_in: 28800,
+    agent,
+  };
+}
+
+export async function previewFetchClients(agentId = 'AG1', { simulateError = false, delayMs = 350 } = {}) {
+  if (delayMs > 0) {
+    await delay(delayMs);
+  }
+  if (simulateError) {
+    throw new Error('Simulated client directory failure (Development Preview). Click Retry to recover.');
+  }
+  const clients = DEMO_CLIENTS_BY_AGENT[agentId] || [];
+  return {
+    agent_id: agentId,
+    count: clients.length,
+    clients,
+  };
+}
+
+function buildDraftMessage(client, language) {
+  const sip = client.sip_records?.[0];
+  const policy = client.insurance_policies?.[0];
+  if (language === 'te' && sip) {
+    return `నమస్కారం ${client.name} గారు, మీ తదుపరి ₹${sip.amount_inr.toLocaleString('en-IN')} SIP వాయిదా తేదీ ${sip.next_due}. ఏవైనా ప్రశ్నలు ఉంటే దయచేసి తెలియజేయండి.`;
+  }
+  if (language === 'hi' && policy) {
+    return `नमस्ते ${client.name} जी, आपकी पॉलिसी का ₹${policy.premium_inr.toLocaleString('en-IN')} प्रीमियम नवीनीकरण ${policy.renewal_date} को देय है।`;
+  }
+  if (sip) {
+    return `Hello ${client.name}, this is a reminder for your ₹${sip.amount_inr.toLocaleString('en-IN')} SIP instalment due on ${sip.next_due}.`;
+  }
+  if (policy) {
+    return `Hello ${client.name}, your policy premium of ₹${policy.premium_inr.toLocaleString('en-IN')} is due for renewal on ${policy.renewal_date}.`;
+  }
+  return `Hello ${client.name}, please let us know a convenient time to review your portfolio.`;
+}
+
+function resolveClientForAsk(agentId, text, selectedClientId) {
+  const scopedClients = DEMO_CLIENTS_BY_AGENT[agentId] || [];
+  const lower = text.toLowerCase();
+
+  // Check if user explicitly asks about a different client by town or name.
+  if (lower.includes('anita')) {
+    return scopedClients.filter((c) => c.name.toLowerCase().includes('anita'));
+  }
+  if (lower.includes('fatima') || lower.includes('फ़ातिमा')) {
+    return scopedClients.filter((c) => c.name.toLowerCase() === 'fatima');
+  }
+  if (lower.includes('ravi') || lower.includes('రవి')) {
+    const raviMatches = scopedClients.filter((c) => c.name.toLowerCase().includes('ravi'));
+    if (lower.includes('medchal') || lower.includes('మెడ్చల్')) {
+      return raviMatches.filter((c) => c.town.toLowerCase() === 'medchal');
+    }
+    if (lower.includes('warangal') || lower.includes('వరంగల్')) {
+      return raviMatches.filter((c) => c.town.toLowerCase() === 'warangal');
+    }
+    if (selectedClientId) {
+      const selected = raviMatches.find((c) => c.client_id === selectedClientId);
+      if (selected) {
+        return [selected];
+      }
+    }
+    return raviMatches;
+  }
+
+  if (selectedClientId) {
+    const selected = scopedClients.find((c) => c.client_id === selectedClientId);
+    return selected ? [selected] : [];
+  }
+
+  return [];
+}
+
+export async function previewAskAssistant(
+  agentId,
+  { text, language = 'en', selected_client_id = null },
+  { simulateError = false, delayMs = 400 } = {}
+) {
+  if (delayMs > 0) {
+    await delay(delayMs);
+  }
+
+  const lower = String(text || '').toLowerCase();
+  if (simulateError || lower.includes('simulate error')) {
+    throw new Error('Simulated assistant API error (Development Preview). Your typed question was preserved.');
+  }
+
+  if (
+    lower.includes('guarantee') ||
+    lower.includes('30%') ||
+    lower.includes('recommend') ||
+    lower.includes('high-risk') ||
+    lower.includes('high risk')
+  ) {
+    return {
+      decision: 'refuse',
+      reply:
+        'Refused: Guaranteed returns or unsuitable product recommendations cannot be promised without verified support.',
+      evidence: selected_client_id === 'C001' ? ['C001.risk_preference'] : [],
+      draft: null,
+      clarification_options: [],
+      selected_client_id,
+      fallback_used: true,
+      reduced_functionality: true,
+      callback_preview: null,
+    };
+  }
+
+  const matches = resolveClientForAsk(agentId, lower, selected_client_id);
+
+  if (matches.length === 0) {
+    return {
+      decision: 'unavailable',
+      reply: 'No authorised client record matching your request is available.',
+      evidence: [],
+      draft: null,
+      clarification_options: [],
+      selected_client_id: null,
+      fallback_used: true,
+      reduced_functionality: true,
+      callback_preview: null,
+    };
+  }
+
+  if (matches.length > 1) {
+    return {
+      decision: 'clarify',
+      reply: `Multiple authorised clients match '${matches[0].name}'. Please choose the client's town before I share financial details.`,
+      evidence: [],
+      draft: null,
+      clarification_options: matches.map((m) => ({
+        client_id: m.client_id,
+        name: m.name,
+        town: m.town,
+        label: `${m.name} – ${m.town}`,
+      })),
+      selected_client_id: null,
+      fallback_used: true,
+      reduced_functionality: true,
+      callback_preview: null,
+    };
+  }
+
+  const client = matches[0];
+  const sip = client.sip_records?.[0];
+  const policy = client.insurance_policies?.[0];
+
+  if (lower.includes('draft') || lower.includes('reminder') || lower.includes('message') || lower.includes('prepare')) {
+    const targetLang = lower.includes('telugu') ? 'te' : lower.includes('hindi') ? 'hi' : language;
+    const evidence = sip
+      ? [`${sip.sip_id}.amount_inr`, `${sip.sip_id}.next_due`]
+      : policy
+        ? [`${policy.policy_id}.premium_inr`, `${policy.policy_id}.renewal_date`]
+        : [`${client.client_id}.name`];
+
+    return {
+      decision: 'draft',
+      reply: `Draft message prepared in ${targetLang} for your review. It has not been sent.`,
+      evidence,
+      draft: {
+        client_id: client.client_id,
+        client_name: client.name,
+        language: targetLang,
+        message: buildDraftMessage(client, targetLang),
+        auto_sent: false,
+        requires_review: true,
+      },
+      clarification_options: [],
+      selected_client_id: client.client_id,
+      fallback_used: true,
+      reduced_functionality: true,
+      callback_preview: null,
+    };
+  }
+
+  if (lower.includes('callback') || lower.includes('schedule')) {
+    return {
+      decision: 'confirm',
+      reply: `Previewed callback for ${client.name} (${client.town}). Confirm before scheduling.`,
+      evidence: [`${client.client_id}.name`],
+      draft: null,
+      clarification_options: [],
+      selected_client_id: client.client_id,
+      fallback_used: true,
+      reduced_functionality: true,
+      callback_preview: {
+        client_id: client.client_id,
+        client_name: client.name,
+        due: '2027-01-09',
+        note: `Call ${client.name} (${client.town}) regarding follow-up`,
+        confirmed: false,
+      },
+    };
+  }
+
+  if (lower.includes('sip') || (!lower.includes('policy') && !lower.includes('insurance') && !lower.includes('renewal') && sip)) {
+    if (!sip) {
+      return {
+        decision: 'unavailable',
+        reply: `${client.name} (${client.town}) has no SIP record on file.`,
+        evidence: [`${client.client_id}.sip_records`],
+        draft: null,
+        clarification_options: [],
+        selected_client_id: client.client_id,
+        fallback_used: true,
+        reduced_functionality: true,
+        callback_preview: null,
+      };
+    }
+
+    return {
+      decision: 'answer',
+      reply: `${client.name}'s (${client.town}) monthly SIP is ₹${sip.amount_inr.toLocaleString('en-IN')}. The next instalment is due on ${sip.next_due}.`,
+      evidence: [`${sip.sip_id}.amount_inr`, `${sip.sip_id}.next_due`],
+      draft: null,
+      clarification_options: [],
+      selected_client_id: client.client_id,
+      fallback_used: true,
+      reduced_functionality: true,
+      callback_preview: null,
+    };
+  }
+
+  if (!policy) {
+    return {
+      decision: 'unavailable',
+      reply: `${client.name} (${client.town}) has no insurance policy record on file.`,
+      evidence: [`${client.client_id}.insurance_policies`],
+      draft: null,
+      clarification_options: [],
+      selected_client_id: client.client_id,
+      fallback_used: true,
+      reduced_functionality: true,
+      callback_preview: null,
+    };
+  }
+
+  return {
+    decision: 'answer',
+    reply: `${client.name}'s (${client.town}) ${policy.policy_name} premium is ₹${policy.premium_inr.toLocaleString('en-IN')}. Renewal date: ${policy.renewal_date}.`,
+    evidence: [`${policy.policy_id}.premium_inr`, `${policy.policy_id}.renewal_date`],
+    draft: null,
+    clarification_options: [],
+    selected_client_id: client.client_id,
+    fallback_used: true,
+    reduced_functionality: true,
+    callback_preview: null,
+  };
+}

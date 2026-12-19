@@ -1,4 +1,12 @@
 import { useMemo, useState } from 'react';
+import { SearchIcon } from './Icons.jsx';
+
+function formatInr(amount) {
+  if (typeof amount !== 'number') {
+    return null;
+  }
+  return `₹${amount.toLocaleString('en-IN')}`;
+}
 
 export function ClientList({
   clients,
@@ -15,12 +23,12 @@ export function ClientList({
     if (!q) {
       return clients;
     }
-    return clients.filter(
-      (client) =>
-        client.name.toLowerCase().includes(q) ||
-        client.town.toLowerCase().includes(q) ||
-        client.client_id.toLowerCase().includes(q)
-    );
+    return clients.filter((client) => {
+      const name = (client?.name || '').toLowerCase();
+      const town = (client?.town || '').toLowerCase();
+      const clientId = (client?.client_id || '').toLowerCase();
+      return name.includes(q) || town.includes(q) || clientId.includes(q);
+    });
   }, [clients, searchQuery]);
 
   return (
@@ -46,8 +54,11 @@ export function ClientList({
 
       <div className="search-wrap">
         <label className="sr-only" htmlFor="client-search">
-          Filter clients by name or town
+          Filter clients by name, town, or ID
         </label>
+        <span className="search-icon" aria-hidden="true">
+          <SearchIcon />
+        </span>
         <input
           id="client-search"
           type="search"
@@ -87,6 +98,10 @@ export function ClientList({
             const isSelected = client.client_id === selectedClientId;
             const sipCount = client.sip_records?.length ?? 0;
             const policyCount = client.insurance_policies?.length ?? 0;
+            const firstSip = client.sip_records?.[0];
+            const firstPolicy = client.insurance_policies?.[0];
+            const sipAmount = formatInr(firstSip?.amount_inr);
+            const policyAmount = formatInr(firstPolicy?.premium_inr);
 
             return (
               <li key={client.client_id}>
@@ -101,6 +116,7 @@ export function ClientList({
                     <span className="client-name">{client.name}</span>
                     <span className="client-id">{client.client_id}</span>
                   </div>
+
                   <div className="client-meta">
                     <span>{client.town}</span>
                     <span>·</span>
@@ -108,10 +124,17 @@ export function ClientList({
                     <span>·</span>
                     <span>Lang: {client.preferred_language}</span>
                   </div>
-                  <div className="client-counts">
-                    <span className="pill">{sipCount} SIP</span>
-                    <span className="pill">{policyCount} Policy</span>
+
+                  <div className="client-holdings">
+                    <span className="holding-pill">
+                      SIP: {sipCount > 0 ? `${sipCount}${sipAmount ? ` (${sipAmount})` : ''}` : 'None'}
+                    </span>
+                    <span className="holding-pill">
+                      Policy: {policyCount > 0 ? `${policyCount}${policyAmount ? ` (${policyAmount})` : ''}` : 'None'}
+                    </span>
                   </div>
+
+                  {isSelected && <div className="selected-indicator">✓ Active client</div>}
                 </button>
               </li>
             );

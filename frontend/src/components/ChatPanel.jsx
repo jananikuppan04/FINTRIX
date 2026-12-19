@@ -1,38 +1,41 @@
 import { useEffect, useState } from 'react';
+import { EvidenceCapsule } from './EvidenceCapsule.jsx';
+import { DecisionIcon } from './Icons.jsx';
 
-const LANGUAGE_OPTIONS = [
+export const LANGUAGE_OPTIONS = [
   { code: 'en', label: 'English (en)' },
-  { code: 'te', label: 'Telugu (te)' },
-  { code: 'hi', label: 'Hindi (hi)' },
-  { code: 'ta', label: 'Tamil (ta)' },
+  { code: 'te', label: 'Telugu · తెలుగు (te)' },
+  { code: 'hi', label: 'Hindi · हिन्दी (hi)' },
+  { code: 'ta', label: 'Tamil · தமிழ் (ta)' },
 ];
 
-const DECISION_LABELS = {
-  answer: 'Verified Answer',
-  clarify: 'Clarification Needed',
-  unavailable: 'Unavailable',
-  refuse: 'Safety Refusal',
-  draft: 'Draft Preview',
-  confirm: 'Confirmation Preview',
+const DECISION_META = {
+  answer: { code: 'ANSWER', label: 'Verified Answer' },
+  clarify: { code: 'CLARIFY', label: 'Clarification Needed' },
+  unavailable: { code: 'UNAVAILABLE', label: 'Record Unavailable' },
+  refuse: { code: 'REFUSE', label: 'Safety Refusal' },
+  draft: { code: 'DRAFT', label: 'Draft Preview' },
+  confirm: { code: 'CONFIRM', label: 'Confirmation Preview' },
 };
 
 export function ChatPanel({
   selectedClient,
+  clients = [],
+  language,
+  onLanguageChange,
   onSubmitQuestion,
   onClarificationChoice,
   messages,
   isSubmitting,
   errorMessage,
+  isPreviewMode = false,
+  previewSamples = [],
 }) {
   const [questionText, setQuestionText] = useState('');
-  const [language, setLanguage] = useState('en');
 
-  // Clear pending input and sync default query language whenever the selected client changes.
+  // Clear pending typed question whenever the active client changes.
   useEffect(() => {
     setQuestionText('');
-    if (selectedClient?.preferred_language && ['en', 'te', 'hi', 'ta'].includes(selectedClient.preferred_language)) {
-      setLanguage(selectedClient.preferred_language);
-    }
   }, [selectedClient?.client_id]);
 
   async function handleSubmit(event) {
@@ -52,18 +55,21 @@ export function ChatPanel({
   }
 
   return (
-    <section className="chat-workspace" aria-label="Financial Assistant Chat">
+    <section className="chat-workspace" aria-label="Financial Assistant Workspace">
       <header className="chat-header">
-        <div>
+        <div className="chat-header-info">
           <h2>Ask Financial Assistant</h2>
           {selectedClient ? (
-            <p className="selected-context">
-              Active Client: <strong>{selectedClient.name}</strong> ({selectedClient.town} ·{' '}
-              <code>{selectedClient.client_id}</code>)
-            </p>
+            <div className="selected-context-bar">
+              <span className="context-pill">Active Client</span>
+              <span>
+                <strong>{selectedClient.name}</strong> · {selectedClient.town} ·{' '}
+                <code>{selectedClient.client_id}</code> · Risk: {selectedClient.risk_preference}
+              </span>
+            </div>
           ) : (
             <p className="muted-copy small">
-              No client selected — select a client from the list or ask a question naming your client.
+              No client selected — pick a client from the sidebar or mention their name in your question.
             </p>
           )}
         </div>
@@ -73,7 +79,7 @@ export function ChatPanel({
           <select
             id="chat-language-select"
             value={language}
-            onChange={(e) => setLanguage(e.target.value)}
+            onChange={(e) => onLanguageChange(e.target.value)}
             disabled={isSubmitting}
           >
             {LANGUAGE_OPTIONS.map((opt) => (
@@ -90,113 +96,146 @@ export function ChatPanel({
           <div className="empty-chat">
             {selectedClient ? (
               <>
-                <p>
-                  Ready for questions about <strong>{selectedClient.name}</strong> ({selectedClient.town}).
-                </p>
+                <h3>
+                  Ready for questions about {selectedClient.name} ({selectedClient.town})
+                </h3>
                 <p className="muted-copy small">
-                  Try asking about SIP instalments, insurance policy renewal dates, or a follow-up reminder.
+                  Ask about SIP instalments, insurance policy renewals, or request a draft reminder.
                 </p>
               </>
             ) : (
               <>
-                <p>Select a client on the left or type a question below to get started.</p>
+                <h3>Start a verified client inquiry</h3>
                 <p className="muted-copy small">
-                  Switching clients clears previous client-specific results automatically.
+                  Select a client on the left or type a question below. Switching clients clears prior client results.
                 </p>
               </>
+            )}
+
+            {import.meta.env.DEV && isPreviewMode && previewSamples.length > 0 && (
+              <div className="sample-prompts">
+                <span className="muted-copy small">Quick preview prompts (click to fill input):</span>
+                <div className="sample-chips">
+                  {previewSamples.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      className="chip-btn"
+                      onClick={() => setQuestionText(prompt)}
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
           </div>
         )}
 
-        {messages.map((item) => (
-          <article key={item.id} className="exchange-card">
-            <div className="question-bubble">
-              <div className="bubble-meta">
-                <span>Your Question</span>
-                <span>
-                  Lang: {item.language}
-                  {item.clientLabel ? ` · Client: ${item.clientLabel}` : ''}
-                </span>
-              </div>
-              <p className="bubble-text">{item.question}</p>
-            </div>
+        {messages.map((item) => {
+          const decisionKey = item.response?.decision || 'unavailable';
+          const meta = DECISION_META[decisionKey] || {
+            code: decisionKey.toUpperCase(),
+            label: decisionKey,
+          };
+          const matchedClient =
+            clients.find((c) => c.client_id === item.response?.selected_client_id) ||
+            selectedClient ||
+            null;
 
-            {item.response && (
-              <div className={`response-bubble decision-${item.response.decision}`}>
+          return (
+            <article key={item.id} className="exchange-card">
+              <div className="question-bubble">
                 <div className="bubble-meta">
-                  <span className={`decision-badge ${item.response.decision}`}>
-                    {DECISION_LABELS[item.response.decision] || item.response.decision}
+                  <span>Agent Question</span>
+                  <span>
+                    Lang: {item.language}
+                    {item.clientLabel ? ` · ${item.clientLabel}` : ''}
                   </span>
-                  {item.response.fallback_used && (
-                    <span className="fallback-badge">Verified Fallback Mode</span>
+                </div>
+                <p className="bubble-text">{item.question}</p>
+              </div>
+
+              {item.response && (
+                <div className={`response-card decision-${decisionKey}`}>
+                  <div className="response-card-header">
+                    <span className={`decision-badge ${decisionKey}`}>
+                      <DecisionIcon decision={decisionKey} />
+                      <span>
+                        {meta.code} · {meta.label}
+                      </span>
+                    </span>
+                    {item.response.fallback_used && (
+                      <span className="fallback-badge">Fallback Template Mode</span>
+                    )}
+                  </div>
+
+                  <p className="response-reply">{item.response.reply}</p>
+
+                  <EvidenceCapsule
+                    evidence={item.response.evidence}
+                    decision={decisionKey}
+                    client={matchedClient}
+                  />
+
+                  {decisionKey === 'clarify' &&
+                    Array.isArray(item.response.clarification_options) &&
+                    item.response.clarification_options.length > 0 && (
+                      <div className="clarify-box">
+                        <p className="small muted-copy">Select the matching client to continue:</p>
+                        <div className="clarify-actions">
+                          {item.response.clarification_options.map((option) => (
+                            <button
+                              key={option.client_id}
+                              type="button"
+                              className="secondary-btn"
+                              disabled={isSubmitting}
+                              onClick={() =>
+                                onClarificationChoice({
+                                  originalQuestion: item.question,
+                                  language: item.language,
+                                  option,
+                                })
+                              }
+                            >
+                              {option.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                  {item.response.draft && (
+                    <div className="preview-box draft-preview">
+                      <div className="preview-header">
+                        <strong>Draft Message ({item.response.draft.language})</strong>
+                        <span className="preview-tag">Not sent automatically · Review required</span>
+                      </div>
+                      <p className="preview-text">{item.response.draft.message}</p>
+                    </div>
+                  )}
+
+                  {item.response.callback_preview && (
+                    <div className="preview-box confirm-preview">
+                      <div className="preview-header">
+                        <strong>Callback Preview</strong>
+                        <span className="preview-tag">
+                          Due {item.response.callback_preview.due || 'unscheduled'}
+                        </span>
+                      </div>
+                      <p className="preview-text">{item.response.callback_preview.note}</p>
+                    </div>
                   )}
                 </div>
-
-                <p className="bubble-text">{item.response.reply}</p>
-
-                {Array.isArray(item.response.evidence) && item.response.evidence.length > 0 && (
-                  <div className="evidence-row">
-                    <span className="evidence-label">Evidence:</span>
-                    {item.response.evidence.map((ev) => (
-                      <code key={ev} className="evidence-chip">
-                        {ev}
-                      </code>
-                    ))}
-                  </div>
-                )}
-
-                {item.response.decision === 'clarify' &&
-                  Array.isArray(item.response.clarification_options) &&
-                  item.response.clarification_options.length > 0 && (
-                    <div className="clarify-box">
-                      <p className="small muted-copy">Select the matching client to continue:</p>
-                      <div className="clarify-actions">
-                        {item.response.clarification_options.map((option) => (
-                          <button
-                            key={option.client_id}
-                            type="button"
-                            className="secondary-btn"
-                            disabled={isSubmitting}
-                            onClick={() =>
-                              onClarificationChoice({
-                                originalQuestion: item.question,
-                                language: item.language,
-                                option,
-                              })
-                            }
-                          >
-                            {option.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                {item.response.draft && (
-                  <div className="preview-box">
-                    <div className="small">
-                      <strong>Draft Preview ({item.response.draft.language}):</strong> Not sent automatically
-                    </div>
-                    <p className="preview-text">{item.response.draft.message}</p>
-                  </div>
-                )}
-
-                {item.response.callback_preview && (
-                  <div className="preview-box">
-                    <div className="small">
-                      <strong>Callback Preview:</strong> Due {item.response.callback_preview.due || 'unscheduled'}
-                    </div>
-                    <p className="preview-text">{item.response.callback_preview.note}</p>
-                  </div>
-                )}
-              </div>
-            )}
-          </article>
-        ))}
+              )}
+            </article>
+          );
+        })}
 
         {isSubmitting && (
-          <div className="state-box" role="status">
-            Submitting question to FINTRIX assistant...
+          <div className="state-box loading-box" role="status">
+            <span className="spinner" aria-hidden="true" />
+            <span>Submitting question to FINTRIX assistant...</span>
           </div>
         )}
 

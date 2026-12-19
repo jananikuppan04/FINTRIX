@@ -99,6 +99,14 @@ async function requestJson(
   }
 
   if (!response.ok) {
+    const isProxyGatewayError =
+      response.status === 500 || response.status === 502 || response.status === 504;
+    if (isProxyGatewayError && (!payload || (!payload.detail && !payload.code))) {
+      throw new ApiError(
+        'Unable to reach the FINTRIX backend server. Please verify the API service is running.',
+        { status: response.status, code: 'backend_unreachable' }
+      );
+    }
     const detail = payload?.detail || `Request failed with status ${response.status}.`;
     const code = payload?.code || (response.status === 401 ? 'unauthorized' : 'http_error');
     throw new ApiError(detail, { status: response.status, code });

@@ -1,0 +1,173 @@
+export function BrandMark({ size = 28 }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 28 28"
+      fill="none"
+      aria-hidden="true"
+    >
+      <rect width="28" height="28" rx="7" fill="#079669" />
+      <path
+        d="M8 19.5V8.5H19.5M8 14H16.5"
+        stroke="#FFFFFF"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="19.5" cy="18.5" r="2.2" fill="#18B89A" />
+    </svg>
+  );
+}
+
+export function DecisionIcon({ decision, size = 16 }) {
+  const common = {
+    width: size,
+    height: size,
+    viewBox: '0 0 20 20',
+    fill: 'none',
+    'aria-hidden': true,
+  };
+
+  switch (decision) {
+    case 'answer':
+      return (
+        <svg {...common}>
+          <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="1.8" />
+          <path
+            d="M6.8 10.2L9 12.4L13.5 7.8"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case 'clarify':
+      return (
+        <svg {...common}>
+          <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="1.8" />
+          <path
+            d="M7.8 7.8a2.3 2.3 0 0 1 4.4.8c0 1.4-2.2 1.8-2.2 3.1"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+          />
+          <circle cx="10" cy="14.3" r="1" fill="currentColor" />
+        </svg>
+      );
+    case 'refuse':
+      return (
+        <svg {...common}>
+          <path
+            d="M10 2.3L16.5 5v4.6c0 4-2.7 7.2-6.5 8.2-3.8-1-6.5-4.2-6.5-8.2V5L10 2.3Z"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M10 7v4M10 13.7v.3"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case 'draft':
+      return (
+        <svg {...common}>
+          <path
+            d="M6 3.5h5.5L15 7v9.5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1Z"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M8 10.5h4M8 13.5h3"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case 'confirm':
+      return (
+        <svg {...common}>
+          <rect x="3.5" y="4.5" width="13" height="12" rx="2" stroke="currentColor" strokeWidth="1.7" />
+          <path
+            d="M7 2.8v2.5M13 2.8v2.5M7.5 11.2l1.8 1.8 3.4-3.6"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...common}>
+          <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="1.8" />
+          <path
+            d="M10 9v4.5M10 6.5v.3"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+  }
+}
+
+export function ShieldCheckIcon({ verified = true, size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M10 2.3L16.5 5v4.6c0 4-2.7 7.2-6.5 8.2-3.8-1-6.5-4.2-6.5-8.2V5L10 2.3Z"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+      {verified ? (
+        <path
+          d="M7.2 10.2l2 2 3.8-3.8"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ) : (
+        <path d="M10 7.2v3.8M10 13.4v.3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      )}
+    </svg>
+  );
+}
+
+export function SearchIcon({ size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <circle cx="8.8" cy="8.8" r="5.5" stroke="currentColor" strokeWidth="1.7" />
+      <path d="M13 13l4 4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function ChevronIcon({ expanded = false, size = 14 }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      style={{ transform: expanded ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 150ms ease' }}
+    >
+      <path
+        d="M5.5 7.5L10 12l4.5-4.5"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}

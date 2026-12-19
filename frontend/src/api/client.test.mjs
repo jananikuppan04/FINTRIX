@@ -120,3 +120,35 @@ test('askAssistant rejects blank questions and maps network errors cleanly', asy
     (err) => err instanceof ApiError && err.code === 'network_error'
   );
 });
+
+test('requestJson maps empty-body 500/502/504 proxy errors to backend_unreachable while preserving JSON 500 errors', async () => {
+  for (const status of [500, 502, 504]) {
+    const emptyProxyResponse = {
+      ok: false,
+      status,
+      headers: { get: () => 'text/plain' },
+      text: async () => '',
+    };
+    await assert.rejects(
+      () => loginAgent('ag1', 'secret', { fetchImpl: async () => emptyProxyResponse }),
+      (err) =>
+        err instanceof ApiError &&
+        err.status === status &&
+        err.code === 'backend_unreachable' &&
+        err.message === 'Unable to reach the FINTRIX backend server. Please verify the API service is running.'
+    );
+  }
+
+  await assert.rejects(
+    () =>
+      loginAgent('ag1', 'secret', {
+        fetchImpl: async () =>
+          jsonResponse(500, { detail: 'Internal database error.', code: 'internal_error' }),
+      }),
+    (err) =>
+      err instanceof ApiError &&
+      err.status === 500 &&
+      err.code === 'internal_error' &&
+      err.message === 'Internal database error.'
+  );
+});
