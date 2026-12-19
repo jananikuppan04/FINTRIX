@@ -1,22 +1,41 @@
-export function BrandMark({ size = 28 }) {
+/**
+ * Official FINTRIX 3-wing 'F' emblem (Deep Indigo Navy + Warm Saffron + Burnt Saffron).
+ * Pass `onDark` when rendered on dark/navy surfaces so the top wing stays high-contrast.
+ */
+export function BrandMark({ size = 34, onDark = false }) {
+  const topWingColor = onDark ? '#FFFFFF' : '#181E54';
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 28 28"
-      fill="none"
-      aria-hidden="true"
-    >
-      <rect width="28" height="28" rx="7" fill="#079669" />
+    <svg width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden="true">
+      {/* Top Indigo/White Wing */}
       <path
-        d="M8 19.5V8.5H19.5M8 14H16.5"
-        stroke="#FFFFFF"
-        strokeWidth="2.3"
-        strokeLinecap="round"
-        strokeLinejoin="round"
+        d="M9 17.5C9.2 10.6 14.3 6.2 23.2 5.4C27.5 5 31.3 4.3 33.8 2.8C32.9 8.7 28.6 12.6 21.8 13.5C15.9 14.3 12 15.8 9 18.8V17.5Z"
+        fill={topWingColor}
       />
-      <circle cx="19.5" cy="18.5" r="2.2" fill="#18B89A" />
+      {/* Middle Warm Saffron Wing */}
+      <path
+        d="M9.6 27.6C9.8 20.6 14.6 16.5 22.8 15.7C26.7 15.3 30 14.6 32.3 13.4C31.3 19.2 27.2 22.8 20.8 23.7C15.5 24.4 12.2 25.9 9.6 28.8V27.6Z"
+        fill="#F96315"
+      />
+      {/* Bottom Burnt Saffron Droplet */}
+      <path
+        d="M10.4 36.2C10.5 31.1 13.4 27.9 18.7 26.8C18.5 31.9 15.6 35.1 10.4 36.2Z"
+        fill="#C94510"
+      />
     </svg>
+  );
+}
+
+export function BrandLockup({ size = 34, onDark = false, showSubtitle = true }) {
+  return (
+    <div className={`brand-lockup ${onDark ? 'on-dark' : ''}`}>
+      <BrandMark size={size} onDark={onDark} />
+      <div className="brand-lockup-text">
+        <span className="brand-wordmark">FINTRIX</span>
+        {showSubtitle && (
+          <span className="brand-subtitle">Multilingual Financial Office Assistant</span>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -65,12 +84,7 @@ export function DecisionIcon({ decision, size = 16 }) {
             strokeWidth="1.7"
             strokeLinejoin="round"
           />
-          <path
-            d="M10 7v4M10 13.7v.3"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-          />
+          <path d="M10 7v4M10 13.7v.3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
         </svg>
       );
     case 'draft':
@@ -82,12 +96,7 @@ export function DecisionIcon({ decision, size = 16 }) {
             strokeWidth="1.7"
             strokeLinejoin="round"
           />
-          <path
-            d="M8 10.5h4M8 13.5h3"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-          />
+          <path d="M8 10.5h4M8 13.5h3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
         </svg>
       );
     case 'confirm':
@@ -107,18 +116,13 @@ export function DecisionIcon({ decision, size = 16 }) {
       return (
         <svg {...common}>
           <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="1.8" />
-          <path
-            d="M10 9v4.5M10 6.5v.3"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-          />
+          <path d="M10 9v4.5M10 6.5v.3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
         </svg>
       );
   }
 }
 
-export function ShieldCheckIcon({ verified = true, size = 15 }) {
+export function ShieldCheckIcon({ verified = true, size = 16 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <path
@@ -142,7 +146,7 @@ export function ShieldCheckIcon({ verified = true, size = 15 }) {
   );
 }
 
-export function SearchIcon({ size = 15 }) {
+export function SearchIcon({ size = 16 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <circle cx="8.8" cy="8.8" r="5.5" stroke="currentColor" strokeWidth="1.7" />
@@ -151,7 +155,7 @@ export function SearchIcon({ size = 15 }) {
   );
 }
 
-export function ChevronIcon({ expanded = false, size = 14 }) {
+export function ChevronIcon({ expanded = false, size = 15 }) {
   return (
     <svg
       width={size}
@@ -159,7 +163,10 @@ export function ChevronIcon({ expanded = false, size = 14 }) {
       viewBox="0 0 20 20"
       fill="none"
       aria-hidden="true"
-      style={{ transform: expanded ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 150ms ease' }}
+      style={{
+        transform: expanded ? 'rotate(180deg)' : 'rotate(0deg)',
+        transition: 'transform 150ms ease',
+      }}
     >
       <path
         d="M5.5 7.5L10 12l4.5-4.5"
@@ -172,14 +179,14 @@ export function ChevronIcon({ expanded = false, size = 14 }) {
   );
 }
 
-export function MicIcon({ size = 15 }) {
+export function MicIcon({ size = 24 }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
-      <rect x="7.5" y="2.5" width="5" height="9" rx="2.5" stroke="currentColor" strokeWidth="1.7" />
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="9" y="2.5" width="6" height="11" rx="3" stroke="currentColor" strokeWidth="2" />
       <path
-        d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.7M7.3 17.7h5.4"
+        d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5M8.5 21.5h7"
         stroke="currentColor"
-        strokeWidth="1.7"
+        strokeWidth="2"
         strokeLinecap="round"
       />
     </svg>
@@ -197,6 +204,47 @@ export function VolumeIcon({ size = 15 }) {
       />
       <path
         d="M14.2 7.2a4.3 4.3 0 0 1 0 5.6M16.4 5.2a7 7 0 0 1 0 9.6"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function SunIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <circle cx="10" cy="10" r="3.6" stroke="currentColor" strokeWidth="1.7" />
+      <path
+        d="M10 2.4v1.8M10 15.8v1.8M2.4 10h1.8M15.8 10h1.8M4.6 4.6l1.3 1.3M14.1 14.1l1.3 1.3M15.4 4.6l-1.3 1.3M5.9 14.1l-1.3 1.3"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function MoonIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M15.8 12.6A6.5 6.5 0 0 1 7.4 4.2a6.6 6.6 0 1 0 8.4 8.4Z"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function CopyIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <rect x="7" y="7" width="9.5" height="9.5" rx="2" stroke="currentColor" strokeWidth="1.6" />
+      <path
+        d="M4.5 13H4a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 4 3h7a1.5 1.5 0 0 1 1.5 1.5V5"
         stroke="currentColor"
         strokeWidth="1.6"
         strokeLinecap="round"

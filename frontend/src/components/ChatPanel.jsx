@@ -12,21 +12,21 @@ import {
   stopSpeaking,
 } from '@voice/index.js';
 import { EvidenceCapsule } from './EvidenceCapsule.jsx';
-import { DecisionIcon, MicIcon, VolumeIcon } from './Icons.jsx';
+import { CopyIcon, DecisionIcon, MicIcon, VolumeIcon } from './Icons.jsx';
 
 export const LANGUAGE_OPTIONS = [
-  { code: 'en', label: 'English (en)' },
-  { code: 'te', label: 'Telugu · తెలుగు (te)' },
-  { code: 'hi', label: 'Hindi · हिन्दी (hi)' },
-  { code: 'ta', label: 'Tamil · தமிழ் (ta)' },
+  { code: 'en', shortLabel: 'English', label: 'English (en)', speakHint: 'TAP TO SPEAK' },
+  { code: 'te', shortLabel: 'తెలుగు', label: 'Telugu · తెలుగు (te)', speakHint: 'TAP TO SPEAK · మాట్లాడండి' },
+  { code: 'hi', shortLabel: 'हिन्दी', label: 'Hindi · हिन्दी (hi)', speakHint: 'TAP TO SPEAK · बोलिए' },
+  { code: 'ta', shortLabel: 'தமிழ்', label: 'Tamil · தமிழ் (ta)', speakHint: 'TAP TO SPEAK · பேசுங்கள்' },
 ];
 
 const DECISION_META = {
   answer: { code: 'ANSWER', label: 'Verified Answer' },
-  clarify: { code: 'CLARIFY', label: 'Clarification Needed' },
+  clarify: { code: 'CLARIFY', label: 'Conflict / Clarification' },
   unavailable: { code: 'UNAVAILABLE', label: 'Record Unavailable' },
   refuse: { code: 'REFUSE', label: 'Safety Refusal' },
-  draft: { code: 'DRAFT', label: 'Draft Preview' },
+  draft: { code: 'DRAFT', label: 'Message Draft Preview' },
   confirm: { code: 'CONFIRM', label: 'Confirmation Preview' },
 };
 
@@ -53,12 +53,16 @@ export function ChatPanel({
   const [isRecordingAudio, setIsRecordingAudio] = useState(false);
   const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
   const [speakingMessageId, setSpeakingMessageId] = useState(null);
+  const [copiedDraftId, setCopiedDraftId] = useState(null);
 
   const [interimText, setInterimText] = useState('');
   const [voiceNotice, setVoiceNotice] = useState('');
   const [rawTranscriptNote, setRawTranscriptNote] = useState('');
   const [mixedSuggestion, setMixedSuggestion] = useState(null);
   const [confirmingMessageId, setConfirmingMessageId] = useState(null);
+
+  const activeLangMeta =
+    LANGUAGE_OPTIONS.find((opt) => opt.code === language) || LANGUAGE_OPTIONS[0];
 
   useEffect(() => {
     let active = true;
@@ -90,9 +94,10 @@ export function ChatPanel({
     setIsListening(false);
     setIsRecordingAudio(false);
     setSpeakingMessageId(null);
+    setCopiedDraftId(null);
   }, [selectedClient?.client_id]);
 
-  // Reset speaking state when language changes.
+  // Reset voice UI state when language changes.
   useEffect(() => {
     setSpeakingMessageId(null);
     setIsListening(false);
@@ -156,7 +161,7 @@ export function ChatPanel({
     try {
       capture = await recordAudio({
         onDurationTick: (elapsedMs) => {
-          setInterimText(`Recording code-mixed audio (${(elapsedMs / 1000).toFixed(1)}s)...`);
+          setInterimText(`Recording audio (${(elapsedMs / 1000).toFixed(1)}s)...`);
         },
       });
     } catch (err) {
@@ -218,6 +223,21 @@ export function ChatPanel({
     setSpeakingMessageId(null);
   }
 
+  async function handleCopyDraft(draftId, messageText) {
+    if (!messageText || !navigator?.clipboard?.writeText) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(messageText);
+      setCopiedDraftId(draftId);
+      setTimeout(() => {
+        setCopiedDraftId((curr) => (curr === draftId ? null : curr));
+      }, 2000);
+    } catch {
+      // Clipboard blocked; text remains visible for manual copy.
+    }
+  }
+
   async function handleConfirmTaskClick(messageId, callbackPreview) {
     if (!onConfirmCallback) {
       return;
@@ -249,19 +269,29 @@ export function ChatPanel({
     }
   }
 
+  const sttDisabled =
+    isRecordingAudio ||
+    isTranscribingAudio ||
+    isSubmitting ||
+    (voiceCaps ? !voiceCaps.sttSupported : false);
+
   return (
     <section className="chat-workspace" aria-label="Financial Assistant Workspace">
       <header className="chat-header">
         <div className="chat-header-info">
-          <h2>Ask Financial Assistant</h2>
-          {selectedClient ? (
-            <div className="selected-context-bar">
-              <span className="context-pill">Active Client</span>
-              <span>
-                <strong>{selectedClient.name}</strong> · {selectedClient.town} ·{' '}
-                <code>{selectedClient.client_id}</code> · Risk: {selectedClient.risk_preference}
+          <div className="chat-title-row">
+            <h2>Ask Financial Assistant</h2>
+            {selectedClient && (
+              <span className="context-pill">
+                Active: {selectedClient.name} ({selectedClient.town})
               </span>
-            </div>
+            )}
+          </div>
+          {selectedClient ? (
+            <p className="muted-copy small">
+              Client ID: <code>{selectedClient.client_id}</code> · Risk:{' '}
+              {selectedClient.risk_preference} · Preferred Lang: {selectedClient.preferred_language}
+            </p>
           ) : (
             <p className="muted-copy small">
               No client selected — pick a client from the sidebar or mention their name in your question.
@@ -286,7 +316,158 @@ export function ChatPanel({
         </div>
       </header>
 
+      {/* Prominent Voice Section + Editable Input */}
+      <div className="voice-stage-card">
+        <div className="voice-stage-header">
+          <span className="section-eyebrow">Voice Section</span>
+          <span className="muted-copy small">
+            {voiceCaps && !voiceCaps.sttSupported
+              ? 'Browser speech recognition unsupported here — typed input always works'
+              : 'Transcripts stay editable before sending'}
+          </span>
+        </div>
+
+        <div className="voice-hero">
+          <div className={`mic-waves ${isListening ? 'active' : ''}`}>
+            {!isListening ? (
+              <button
+                type="button"
+                className="saffron-mic-btn"
+                disabled={sttDisabled}
+                onClick={handleStartMic}
+                aria-label={`Tap to speak in ${activeLangMeta.label}`}
+                title={
+                  voiceCaps && !voiceCaps.sttSupported
+                    ? 'Browser speech recognition is unavailable; type or use audio capture.'
+                    : 'Tap to speak'
+                }
+              >
+                <MicIcon size={28} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="saffron-mic-btn listening"
+                onClick={() => stopListening()}
+                aria-label="Stop listening"
+              >
+                <MicIcon size={28} />
+              </button>
+            )}
+          </div>
+
+          <div className="mic-caption">
+            {isListening ? 'LISTENING… TAP TO STOP' : activeLangMeta.speakHint}
+          </div>
+
+          {onTranscribeAudio && (audioCaps ? audioCaps.supported : true) && (
+            <div className="code-mix-controls">
+              {!isRecordingAudio ? (
+                <button
+                  type="button"
+                  className="secondary-btn compact-voice-btn"
+                  disabled={isListening || isTranscribingAudio || isSubmitting}
+                  onClick={handleStartCodeMixAudio}
+                  title="Record audio for M3 backend code-mixed ASR (/api/voice/transcribe)"
+                >
+                  {isTranscribingAudio ? 'Transcribing Audio...' : 'Record Code-Mix Audio'}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="primary-btn compact-voice-btn"
+                    onClick={() => stopRecording()}
+                  >
+                    Stop &amp; Transcribe
+                  </button>
+                  <button
+                    type="button"
+                    className="danger-btn compact-voice-btn"
+                    onClick={() => cancelRecording()}
+                  >
+                    Cancel
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          {interimText && (
+            <div className="interim-pill" role="status">
+              {interimText}
+            </div>
+          )}
+        </div>
+
+        {voiceNotice && (
+          <div className="voice-notice" role="status">
+            {voiceNotice}
+          </div>
+        )}
+
+        {(rawTranscriptNote || mixedSuggestion) && (
+          <div className="suggestion-bar">
+            {rawTranscriptNote && (
+              <div className="small muted-copy">
+                Raw recognizer output: <code>{rawTranscriptNote}</code>
+              </div>
+            )}
+            {mixedSuggestion && (
+              <div className="suggestion-bar-row">
+                <span className="small">
+                  Suggested mixed-script: <strong>{mixedSuggestion.suggestedTranscript}</strong>
+                </span>
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  onClick={() => {
+                    setQuestionText(mixedSuggestion.suggestedTranscript);
+                    setMixedSuggestion(null);
+                  }}
+                >
+                  Apply Suggestion
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <form className="chat-composer" onSubmit={handleSubmit}>
+          <label className="section-eyebrow" htmlFor="question-input">
+            Input (Editable Transcript / Typed Question)
+          </label>
+          <textarea
+            id="question-input"
+            rows={2}
+            value={questionText}
+            onChange={(e) => setQuestionText(e.target.value)}
+            placeholder={
+              selectedClient
+                ? `Speak or type a question about ${selectedClient.name} (${selectedClient.town})...`
+                : 'Speak or type your question (e.g., "Ravi Kumar Medchal SIP details")...'
+            }
+            disabled={isSubmitting}
+          />
+          <div className="composer-footer">
+            <span className="muted-copy small">
+              {selectedClient
+                ? `Scoped to ${selectedClient.client_id} (${selectedClient.name})`
+                : 'No specific client locked · Voice never auto-submits'}
+            </span>
+            <button className="primary-btn" type="submit" disabled={isSubmitting || !questionText.trim()}>
+              {isSubmitting ? 'Sending...' : 'Send Question'}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Responses & Evidence Capsule Feed */}
       <div className="chat-feed" aria-live="polite">
+        <div className="feed-section-label">
+          <span className="section-eyebrow">Responses &amp; Evidence Capsule</span>
+        </div>
+
         {messages.length === 0 && !isSubmitting && !errorMessage && (
           <div className="empty-chat">
             {selectedClient ? (
@@ -295,14 +476,14 @@ export function ChatPanel({
                   Ready for questions about {selectedClient.name} ({selectedClient.town})
                 </h3>
                 <p className="muted-copy small">
-                  Ask via voice or text about SIP instalments, policy renewals, or draft reminders.
+                  Ask via the Saffron mic or typed input above for verified SIP, policy, or draft results.
                 </p>
               </>
             ) : (
               <>
                 <h3>Start a verified client inquiry</h3>
                 <p className="muted-copy small">
-                  Select a client on the left or type/speak a question below. Switching clients clears prior client results.
+                  Select a client on the left or submit a question above. Switching clients clears prior results.
                 </p>
               </>
             )}
@@ -381,10 +562,10 @@ export function ChatPanel({
                           className="voice-inline-btn"
                           disabled={voiceCaps ? !voiceCaps.ttsSupported : false}
                           onClick={() => handleSpeakText(item.id, item.response.reply)}
-                          title="Read response aloud"
+                          title="Listen to response"
                         >
-                          <VolumeIcon size={14} />
-                          <span>Speak</span>
+                          <VolumeIcon size={15} />
+                          <span>Listen</span>
                         </button>
                       )}
                     </div>
@@ -402,7 +583,9 @@ export function ChatPanel({
                     Array.isArray(item.response.clarification_options) &&
                     item.response.clarification_options.length > 0 && (
                       <div className="clarify-box">
-                        <p className="small muted-copy">Select the matching client to continue:</p>
+                        <p className="small muted-copy">
+                          Conflict detected — choose the matching client to continue:
+                        </p>
                         <div className="clarify-actions">
                           {item.response.clarification_options.map((option) => (
                             <button
@@ -428,27 +611,35 @@ export function ChatPanel({
                   {item.response.draft && (
                     <div className="preview-box draft-preview">
                       <div className="preview-header">
-                        <strong>Draft Message ({item.response.draft.language})</strong>
-                        <div className="response-header-actions">
-                          <span className="preview-tag">Not sent automatically · Review required</span>
-                          {isSpeakingDraft ? (
-                            <button type="button" className="voice-inline-btn active" onClick={handleStopSpeak}>
-                              Stop
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="voice-inline-btn"
-                              disabled={voiceCaps ? !voiceCaps.ttsSupported : false}
-                              onClick={() => handleSpeakText(draftId, item.response.draft.message)}
-                            >
-                              <VolumeIcon size={14} />
-                              <span>Speak Draft</span>
-                            </button>
-                          )}
-                        </div>
+                        <strong>WhatsApp / Message Draft ({item.response.draft.language})</strong>
+                        <span className="preview-tag">Not sent automatically · Review required</span>
                       </div>
                       <p className="preview-text">{item.response.draft.message}</p>
+                      <div className="draft-actions">
+                        <button
+                          type="button"
+                          className="secondary-btn"
+                          onClick={() => handleCopyDraft(draftId, item.response.draft.message)}
+                        >
+                          <CopyIcon size={14} />
+                          <span>{copiedDraftId === draftId ? 'Copied Draft' : 'Copy Draft'}</span>
+                        </button>
+                        {isSpeakingDraft ? (
+                          <button type="button" className="voice-inline-btn active" onClick={handleStopSpeak}>
+                            Stop Audio
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="voice-inline-btn"
+                            disabled={voiceCaps ? !voiceCaps.ttsSupported : false}
+                            onClick={() => handleSpeakText(draftId, item.response.draft.message)}
+                          >
+                            <VolumeIcon size={15} />
+                            <span>Listen Draft</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
 
@@ -507,131 +698,6 @@ export function ChatPanel({
           </div>
         )}
       </div>
-
-      <form className="chat-composer" onSubmit={handleSubmit}>
-        <div className="voice-toolbar">
-          <div className="voice-toolbar-actions">
-            {!isListening ? (
-              <button
-                type="button"
-                className="secondary-btn voice-btn"
-                disabled={isRecordingAudio || isTranscribingAudio || isSubmitting || (voiceCaps ? !voiceCaps.sttSupported : false)}
-                onClick={handleStartMic}
-                title={
-                  voiceCaps && !voiceCaps.sttSupported
-                    ? 'Browser speech recognition is unavailable; type or use audio capture.'
-                    : 'Start browser speech recognition'
-                }
-              >
-                <MicIcon size={15} />
-                <span>Speak ({language})</span>
-              </button>
-            ) : (
-              <button type="button" className="danger-btn voice-btn" onClick={() => stopListening()}>
-                <span>Stop Mic</span>
-              </button>
-            )}
-
-            {onTranscribeAudio && (audioCaps ? audioCaps.supported : true) && (
-              <>
-                {!isRecordingAudio ? (
-                  <button
-                    type="button"
-                    className="secondary-btn voice-btn"
-                    disabled={isListening || isTranscribingAudio || isSubmitting}
-                    onClick={handleStartCodeMixAudio}
-                    title="Record audio for M3 backend code-mixed ASR (/api/voice/transcribe)"
-                  >
-                    <span>{isTranscribingAudio ? 'Transcribing Audio...' : 'Record Code-Mix'}</span>
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="primary-btn voice-btn"
-                      onClick={() => stopRecording()}
-                    >
-                      <span>Stop &amp; Transcribe</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="danger-btn voice-btn"
-                      onClick={() => cancelRecording()}
-                    >
-                      <span>Cancel</span>
-                    </button>
-                  </>
-                )}
-              </>
-            )}
-          </div>
-
-          {interimText && (
-            <div className="interim-pill" role="status">
-              {interimText}
-            </div>
-          )}
-        </div>
-
-        {voiceNotice && (
-          <div className="voice-notice" role="status">
-            {voiceNotice}
-          </div>
-        )}
-
-        {(rawTranscriptNote || mixedSuggestion) && (
-          <div className="suggestion-bar">
-            {rawTranscriptNote && (
-              <div className="small muted-copy">
-                Raw recognizer output: <code>{rawTranscriptNote}</code>
-              </div>
-            )}
-            {mixedSuggestion && (
-              <div className="suggestion-bar-row">
-                <span className="small">
-                  Suggested mixed-script: <strong>{mixedSuggestion.suggestedTranscript}</strong>
-                </span>
-                <button
-                  type="button"
-                  className="secondary-btn"
-                  onClick={() => {
-                    setQuestionText(mixedSuggestion.suggestedTranscript);
-                    setMixedSuggestion(null);
-                  }}
-                >
-                  Apply Suggestion
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        <label className="sr-only" htmlFor="question-input">
-          Type your financial question
-        </label>
-        <textarea
-          id="question-input"
-          rows={3}
-          value={questionText}
-          onChange={(e) => setQuestionText(e.target.value)}
-          placeholder={
-            selectedClient
-              ? `Speak or type a question about ${selectedClient.name} (${selectedClient.town})...`
-              : 'Speak or type your question (e.g., "What is Ravi Kumar\'s SIP in Medchal?")...'
-          }
-          disabled={isSubmitting}
-        />
-        <div className="composer-footer">
-          <span className="muted-copy small">
-            {selectedClient
-              ? `Scoped to ${selectedClient.client_id} (${selectedClient.name})`
-              : 'No specific client locked · Review voice transcripts before sending'}
-          </span>
-          <button className="primary-btn" type="submit" disabled={isSubmitting || !questionText.trim()}>
-            {isSubmitting ? 'Sending...' : 'Send Question'}
-          </button>
-        </div>
-      </form>
     </section>
   );
 }

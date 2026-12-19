@@ -11,10 +11,23 @@ import {
 } from './api/client.js';
 import { ChatPanel, LANGUAGE_OPTIONS } from './components/ChatPanel.jsx';
 import { ClientList } from './components/ClientList.jsx';
-import { BrandMark } from './components/Icons.jsx';
+import { BrandLockup, MoonIcon, SunIcon } from './components/Icons.jsx';
 import { LoginPanel } from './components/LoginPanel.jsx';
 
+function readInitialTheme() {
+  try {
+    const saved = typeof window !== 'undefined' ? window.localStorage?.getItem('fintrix-theme') : null;
+    if (saved === 'dark' || saved === 'light') {
+      return saved;
+    }
+  } catch {
+    // Ignore storage access restrictions.
+  }
+  return 'light';
+}
+
 export default function App() {
+  const [theme, setTheme] = useState(readInitialTheme);
   const [backendHealth, setBackendHealth] = useState(null);
   const [session, setSession] = useState(null);
 
@@ -40,6 +53,19 @@ export default function App() {
 
   // Incremented whenever the active client or session changes so stale responses are ignored.
   const contextVersionRef = useRef(0);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-theme', theme);
+    }
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage?.setItem('fintrix-theme', theme);
+      }
+    } catch {
+      // Ignore storage access restrictions.
+    }
+  }, [theme]);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,6 +117,10 @@ export default function App() {
     cancelRecording();
     manualLanguageRef.current = true;
     setLanguage(nextLanguage);
+  }
+
+  function handleToggleTheme() {
+    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   }
 
   const handleSignOut = useCallback((notice = '') => {
@@ -225,7 +255,6 @@ export default function App() {
     if (nextId === selectedClientId) {
       return;
     }
-    // Stop active voice sessions and clear previous client-specific results immediately.
     stopListening();
     stopSpeaking();
     cancelRecording();
@@ -306,7 +335,6 @@ export default function App() {
   }
 
   async function handleClarificationChoice({ originalQuestion, language: queryLang, option }) {
-    // Select the clarified client, clear prior ambiguity results, and preserve the original question.
     stopListening();
     stopSpeaking();
     contextVersionRef.current += 1;
@@ -407,6 +435,8 @@ export default function App() {
         isLoading={loginLoading}
         errorMessage={loginError}
         backendHealth={backendHealth}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
     );
   }
@@ -414,8 +444,8 @@ export default function App() {
   const connectionLabel = previewMode
     ? 'Mock Preview'
     : backendHealth?.status === 'ok'
-      ? 'API Connected'
-      : backendHealth?.status || 'API';
+      ? 'Connected'
+      : backendHealth?.status || 'Checking';
 
   return (
     <div className="app-shell">
@@ -428,14 +458,14 @@ export default function App() {
           <div className="dev-preview-banner-actions">
             <button
               type="button"
-              className="secondary-btn"
+              className="secondary-btn compact-btn"
               onClick={() => handleEnterPreview(session.agent.agent_id === 'AG1' ? 'ag2' : 'ag1')}
             >
               Switch to {session.agent.agent_id === 'AG1' ? 'AG2 (Anita)' : 'AG1 (Ravi/Fatima)'}
             </button>
             <button
               type="button"
-              className="secondary-btn"
+              className="secondary-btn compact-btn"
               onClick={() =>
                 loadClients(session.accessToken, {
                   isPreview: true,
@@ -448,12 +478,16 @@ export default function App() {
             </button>
             <button
               type="button"
-              className="secondary-btn"
+              className="secondary-btn compact-btn"
               onClick={() => setSimulateNextChatError((prev) => !prev)}
             >
               {simulateNextChatError ? 'Cancel Chat Error' : 'Simulate Next Chat Error'}
             </button>
-            <button type="button" className="secondary-btn" onClick={() => handleSignOut('')}>
+            <button
+              type="button"
+              className="secondary-btn compact-btn"
+              onClick={() => handleSignOut('')}
+            >
               Exit Preview
             </button>
           </div>
@@ -462,34 +496,28 @@ export default function App() {
 
       <header className="topbar">
         <div className="topbar-left">
-          <BrandMark size={28} />
-          <div className="topbar-brand-text">
-            <span className="brand-title">FINTRIX</span>
-            <span className="topbar-subtitle">Multilingual Financial Office Assistant</span>
-          </div>
+          <BrandLockup size={32} onDark showSubtitle />
         </div>
 
         <div className="topbar-right">
-          <div className="header-lang-wrap">
-            <label className="sr-only" htmlFor="header-language-select">
-              Response Language
-            </label>
-            <select
-              id="header-language-select"
-              className="header-select"
-              value={language}
-              onChange={(e) => handleLanguageChange(e.target.value)}
-              disabled={askLoading}
-            >
-              {LANGUAGE_OPTIONS.map((opt) => (
-                <option key={opt.code} value={opt.code}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+          <div className="header-lang-pills" role="group" aria-label="Language selector">
+            {LANGUAGE_OPTIONS.map((opt) => (
+              <button
+                key={opt.code}
+                type="button"
+                className={`lang-pill-btn ${language === opt.code ? 'active' : ''}`}
+                aria-pressed={language === opt.code}
+                disabled={askLoading}
+                onClick={() => handleLanguageChange(opt.code)}
+              >
+                {opt.shortLabel}
+              </button>
+            ))}
           </div>
 
-          <span className={`header-status ${previewMode || backendHealth?.status === 'ok' ? 'ok' : 'warn'}`}>
+          <span
+            className={`header-status ${previewMode || backendHealth?.status === 'ok' ? 'ok' : 'warn'}`}
+          >
             <span className="status-dot" aria-hidden="true" />
             <span>{connectionLabel}</span>
           </span>
@@ -498,6 +526,17 @@ export default function App() {
             <span className="agent-name">{session.agent.name}</span>
             <span className="agent-id-chip">{session.agent.agent_id}</span>
           </div>
+
+          <button
+            type="button"
+            className="theme-toggle-btn"
+            onClick={handleToggleTheme}
+            aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+            title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+          >
+            {theme === 'light' ? <MoonIcon size={16} /> : <SunIcon size={16} />}
+            <span className="theme-label">{theme === 'light' ? 'Dark' : 'Light'}</span>
+          </button>
 
           <button type="button" className="header-signout-btn" onClick={() => handleSignOut('')}>
             {previewMode ? 'Exit Preview' : 'Sign Out'}

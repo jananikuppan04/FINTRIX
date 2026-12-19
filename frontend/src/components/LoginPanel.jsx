@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BrandMark } from './Icons.jsx';
+import { BrandLockup, MoonIcon, SunIcon } from './Icons.jsx';
 
 export function LoginPanel({
   onLogin,
@@ -7,6 +7,8 @@ export function LoginPanel({
   isLoading,
   errorMessage,
   backendHealth,
+  theme = 'light',
+  onToggleTheme,
 }) {
   const [username, setUsername] = useState('ag1');
   const [password, setPassword] = useState('');
@@ -21,17 +23,23 @@ export function LoginPanel({
     <main className="login-shell">
       <section className="login-card" aria-labelledby="login-heading">
         <div className="login-brand-bar">
-          <BrandMark size={32} />
-          <div>
-            <div className="login-brand-name">FINTRIX</div>
-            <div className="login-brand-sub">Multilingual Financial Office Assistant</div>
-          </div>
+          <BrandLockup size={34} onDark showSubtitle />
+          {onToggleTheme && (
+            <button
+              type="button"
+              className="theme-toggle-btn"
+              onClick={onToggleTheme}
+              aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+            >
+              {theme === 'light' ? <MoonIcon size={16} /> : <SunIcon size={16} />}
+            </button>
+          )}
         </div>
 
         <div className="login-body">
           <h1 id="login-heading">Agent Sign In</h1>
           <p className="muted-copy">
-            Sign in with your agent credentials to access assigned clients and verified financial records.
+            Access your assigned clients, verified mutual fund &amp; insurance records, and multilingual assistant.
           </p>
 
           {backendHealth && (
@@ -96,7 +104,7 @@ export function LoginPanel({
             <div className="dev-preview-box">
               <div className="dev-badge">DEVELOPMENT PREVIEW — MOCK DATA</div>
               <p className="muted-copy small">
-                Preview all Day 1 screens without running the FastAPI backend.
+                Preview all screens and mock multilingual responses without running the FastAPI backend.
               </p>
               <div className="field-group">
                 <label className="field-label" htmlFor="preview-agent-select">

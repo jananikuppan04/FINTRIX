@@ -8,6 +8,20 @@ function formatInr(amount) {
   return `₹${amount.toLocaleString('en-IN')}`;
 }
 
+function getInitials(name) {
+  const parts = String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) {
+    return 'CL';
+  }
+  if (parts.length === 1) {
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
 export function ClientList({
   clients,
   selectedClientId,
@@ -70,8 +84,9 @@ export function ClientList({
       </div>
 
       {isLoading && (
-        <div className="state-box" role="status">
-          Loading your assigned clients...
+        <div className="state-box loading-box" role="status">
+          <span className="spinner" aria-hidden="true" />
+          <span>Loading your assigned clients...</span>
         </div>
       )}
 
@@ -102,6 +117,7 @@ export function ClientList({
             const firstPolicy = client.insurance_policies?.[0];
             const sipAmount = formatInr(firstSip?.amount_inr);
             const policyAmount = formatInr(firstPolicy?.premium_inr);
+            const riskKey = String(client.risk_preference || 'low').toLowerCase();
 
             return (
               <li key={client.client_id}>
@@ -112,29 +128,30 @@ export function ClientList({
                   className={`client-card ${isSelected ? 'selected' : ''}`}
                   onClick={() => onSelectClient(client)}
                 >
-                  <div className="client-card-top">
-                    <span className="client-name">{client.name}</span>
-                    <span className="client-id">{client.client_id}</span>
-                  </div>
-
-                  <div className="client-meta">
-                    <span>{client.town}</span>
-                    <span>·</span>
-                    <span>Risk: {client.risk_preference}</span>
-                    <span>·</span>
-                    <span>Lang: {client.preferred_language}</span>
+                  <div className="client-card-row">
+                    <div className="client-avatar" aria-hidden="true">
+                      {getInitials(client.name)}
+                    </div>
+                    <div className="client-main-info">
+                      <div className="client-card-top">
+                        <span className="client-name">{client.name}</span>
+                        <span className="client-id">{client.client_id}</span>
+                      </div>
+                      <div className="client-town">{client.town} · Lang: {client.preferred_language}</div>
+                    </div>
                   </div>
 
                   <div className="client-holdings">
+                    <span className={`risk-pill risk-${riskKey}`}>Risk: {riskKey}</span>
                     <span className="holding-pill">
-                      SIP: {sipCount > 0 ? `${sipCount}${sipAmount ? ` (${sipAmount})` : ''}` : 'None'}
+                      SIP: {sipCount > 0 ? `${sipCount}${sipAmount ? ` · ${sipAmount}` : ''}` : 'None'}
                     </span>
                     <span className="holding-pill">
-                      Policy: {policyCount > 0 ? `${policyCount}${policyAmount ? ` (${policyAmount})` : ''}` : 'None'}
+                      Policy: {policyCount > 0 ? `${policyCount}${policyAmount ? ` · ${policyAmount}` : ''}` : 'None'}
                     </span>
                   </div>
 
-                  {isSelected && <div className="selected-indicator">✓ Active client</div>}
+                  {isSelected && <div className="selected-indicator">✓ Active Client</div>}
                 </button>
               </li>
             );
