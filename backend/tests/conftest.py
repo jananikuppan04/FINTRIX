@@ -9,6 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.integrations.m1_ai import TemporaryM1AIEngine
+from app.integrations.m4_db import TemporaryM4SQLiteRepository
 from app.main import create_app
 
 
@@ -35,7 +37,16 @@ def test_settings(tmp_path: Path) -> Settings:
 
 @pytest.fixture()
 def client(test_settings: Settings) -> Generator[TestClient, None, None]:
-    app = create_app(settings=test_settings)
+    # Explicit M3 test doubles for legacy 3-client API contract tests;
+    # real M4 integration is verified separately in test_m4_real_integration.py.
+    app = create_app(
+        settings=test_settings,
+        db_repo=TemporaryM4SQLiteRepository(
+            db_path=test_settings.database_path,
+            settings=test_settings,
+        ),
+        ai_engine=TemporaryM1AIEngine(settings=test_settings),
+    )
     with TestClient(app) as test_client:
         yield test_client
 

@@ -8,8 +8,23 @@ Also generates 30 synthetic messages.
 
 Re-running this script is safe.
 """
+import hashlib
+import os
+import secrets
 from datetime import date, timedelta
 from .connection import get_connection, initialize_database
+
+
+def _hash_password(password: str, salt: str | None = None) -> str:
+    """Hash a password with PBKDF2-HMAC-SHA256 compatible with backend auth."""
+    effective_salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        effective_salt.encode("utf-8"),
+        120_000,
+    )
+    return f"pbkdf2_sha256$120000${effective_salt}${digest.hex()}"
 
 
 def get_client_agent_id(conn, client_id):
@@ -37,17 +52,53 @@ def seed_database(db_path=None):
         # --------------------------------------------------
 
         agents = [
-            ("AG1", "Demo Agent One", "ag1@example.test", None, None, "ACTIVE"),
-            ("AG2", "Demo Agent Two", "ag2@example.test", None, None, "ACTIVE"),
-            ("AG3", "Demo Agent Three", "ag3@example.test", None, None, "ACTIVE"),
+            (
+                "AG1",
+                "ag1",
+                "Arun Sharma",
+                "distributor",
+                "ag1@example.test",
+                None,
+                _hash_password(os.getenv("DEMO_AG1_PASSWORD", "fintrix-ag1-demo")),
+                "ACTIVE",
+            ),
+            (
+                "AG2",
+                "ag2",
+                "Priya Nair",
+                "distributor",
+                "ag2@example.test",
+                None,
+                _hash_password(os.getenv("DEMO_AG2_PASSWORD", "fintrix-ag2-demo")),
+                "ACTIVE",
+            ),
+            (
+                "AG3",
+                "ag3",
+                "Vikram Rao",
+                "distributor",
+                "ag3@example.test",
+                None,
+                _hash_password(os.getenv("DEMO_AG3_PASSWORD", "fintrix-ag3-demo")),
+                "ACTIVE",
+            ),
         ]
 
         conn.executemany(
             """INSERT OR IGNORE INTO agents
-               (agent_id, agent_name, email, phone, password_hash, status)
-               VALUES (?, ?, ?, ?, ?, ?)""",
+               (agent_id, username, agent_name, role, email, phone, password_hash, status)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             agents
         )
+        for aid, uname, _aname, arole, _em, _ph, pw_hash, _st in agents:
+            conn.execute(
+                """UPDATE agents
+                   SET username = COALESCE(username, ?),
+                       role = COALESCE(role, ?),
+                       password_hash = COALESCE(password_hash, ?)
+                   WHERE agent_id = ?""",
+                (uname, arole, pw_hash, aid),
+            )
 
         # --------------------------------------------------
         # 2. CLIENTS
@@ -113,7 +164,8 @@ def seed_database(db_path=None):
         # 3. SIP RECORDS
         # --------------------------------------------------
 
-        # 50 SIP records total. C001 and C002 retain original values.
+        # 50 SIP records total. C001 and C002 match official PROJECT.md demo values;
+        # C003 (Fatima) intentionally has NO SIP records; SIP050 retains NULL due_date.
         conn.execute(
             """INSERT OR IGNORE INTO sip_records
                (sip_id, client_id, fund_name, sip_amount_paise,
@@ -128,15 +180,21 @@ def seed_database(db_path=None):
 
         conn.execute(
             """INSERT OR IGNORE INTO sip_records
-               (sip_id, client_id, fund_name, sip_amount_paise, status)
-               VALUES (?, ?, ?, ?, ?)""",
-            ("SIP002", "C002", "Demo Balanced Fund", 300000, "ACTIVE")
+               (sip_id, client_id, fund_name, sip_amount_paise,
+                frequency, start_date, due_date, status, source_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                "SIP002", "C002", "Demo Balanced Fund", 300000,
+                "MONTHLY", "2026-01-12", "2027-01-12",
+                "ACTIVE", "SIP002"
+            )
         )
 
         for n in range(3, 51):
+            target_client = "C051" if n == 3 else f"C{n:03d}"
             amount = (1000 + (n * 275) % 9000) * 100
             start = date(2025, 1, 1) + timedelta(days=n * 11)
-            due = date(2027, 1, 1) + timedelta(days=n % 28)
+            due = None if n == 50 else (date(2027, 1, 1) + timedelta(days=n % 28)).isoformat()
 
             conn.execute(
                 """INSERT OR IGNORE INTO sip_records
@@ -144,9 +202,9 @@ def seed_database(db_path=None):
                     frequency, start_date, due_date, status, source_id)
                    VALUES (?, ?, ?, ?, 'MONTHLY', ?, ?, 'ACTIVE', ?)""",
                 (
-                    f"SIP{n:03d}", f"C{n:03d}",
+                    f"SIP{n:03d}", target_client,
                     f"Demo Fund {(n % 5) + 1}", amount,
-                    start.isoformat(), due.isoformat(),
+                    start.isoformat(), due,
                     f"SRC-SIP-{n:03d}"
                 )
             )
@@ -155,12 +213,24 @@ def seed_database(db_path=None):
         # 4. INSURANCE POLICIES
         # --------------------------------------------------
 
-        # Original C003 premium remains ₹12,000.
+        # Official C003 (Fatima) demo policy: POL003, ₹12,000, renewal 2027-01-15.
+        # POL001 on C051 intentionally retains NULL renewal_date for missing-field tests.
         conn.execute(
             """INSERT OR IGNORE INTO insurance_policies
-               (policy_id, client_id, premium_amount_paise, status)
-               VALUES (?, ?, ?, ?)""",
-            ("POL001", "C003", 1200000, "ACTIVE")
+               (policy_id, client_id, policy_number, provider_name,
+                policy_type, premium_amount_paise, premium_frequency,
+                start_date, renewal_date, status, source_id)
+               VALUES (?, ?, ?, ?, ?, ?, 'YEARLY', ?, NULL, 'ACTIVE', ?)""",
+            ("POL001", "C051", "DEMO-POL-00001", "Demo Life Assurance", "LIFE", 900000, "2025-01-15", "POL001")
+        )
+
+        conn.execute(
+            """INSERT OR IGNORE INTO insurance_policies
+               (policy_id, client_id, policy_number, provider_name,
+                policy_type, premium_amount_paise, premium_frequency,
+                start_date, renewal_date, status, source_id)
+               VALUES (?, ?, ?, ?, ?, ?, 'YEARLY', ?, ?, 'ACTIVE', ?)""",
+            ("POL003", "C003", "DEMO-POL-00003", "Demo Life Assurance", "LIFE", 1200000, "2026-01-15", "2027-01-15", "POL003")
         )
 
         providers = [
@@ -172,8 +242,12 @@ def seed_database(db_path=None):
         policy_types = ["LIFE", "HEALTH", "TERM"]
 
         for n in range(2, 51):
+            if n == 3:
+                continue
+            target_client = "C052" if n == 50 else ("C004" if n == 2 else f"C{n:03d}")
             start = date(2024, 1, 1) + timedelta(days=n * 13)
-            renewal = start + timedelta(days=365)
+            renewal = "2027-02-01" if n == 2 else (start + timedelta(days=365)).isoformat()
+            premium = 1800000 if n == 2 else (5000 + n * 125) * 100
 
             conn.execute(
                 """INSERT OR IGNORE INTO insurance_policies
@@ -182,11 +256,11 @@ def seed_database(db_path=None):
                     start_date, renewal_date, status, source_id)
                    VALUES (?, ?, ?, ?, ?, ?, 'YEARLY', ?, ?, 'ACTIVE', ?)""",
                 (
-                    f"POL{n:03d}", f"C{n:03d}",
+                    f"POL{n:03d}", target_client,
                     f"DEMO-POL-{n:05d}", providers[n % 3],
                     policy_types[n % 3],
-                    (5000 + n * 125) * 100,
-                    start.isoformat(), renewal.isoformat(),
+                    premium,
+                    start.isoformat(), renewal,
                     f"SRC-POL-{n:03d}"
                 )
             )
@@ -297,6 +371,13 @@ def seed_database(db_path=None):
         horizons = ["SHORT_TERM", "MEDIUM_TERM", "LONG_TERM"]
 
         for n in range(1, 51):
+            if n in (1, 3, 4):
+                risk_cat = "LOW"
+            elif n == 2:
+                risk_cat = "MODERATE"
+            else:
+                risk_cat = risk_categories[n % 3]
+
             conn.execute(
                 """INSERT OR IGNORE INTO risk_profiles
                    (risk_profile_id, client_id, risk_category,
@@ -304,7 +385,7 @@ def seed_database(db_path=None):
                    VALUES (?, ?, ?, ?, ?, ?)""",
                 (
                     f"RISK{n:03d}", f"C{n:03d}",
-                    risk_categories[n % 3],
+                    risk_cat,
                     horizons[n % 3],
                     "Synthetic demonstration risk assessment; validate with customer suitability data.",
                     (date(2026, 12, 1) + timedelta(days=n)).isoformat()
@@ -318,19 +399,23 @@ def seed_database(db_path=None):
         consent_types = ["SMS", "WHATSAPP", "EMAIL", "CALL", "OTHER"]
 
         for n in range(1, 51):
+            client_id = f"C{n:03d}"
+            agent_id = get_client_agent_id(conn, client_id)
             granted = 0 if n % 4 == 0 else 1
             recorded = (date(2026, 10, 1) + timedelta(days=n)).isoformat()
             revoked = recorded if granted == 0 and n % 8 == 0 else None
+            ctype = "WHATSAPP" if n <= 4 else consent_types[n % len(consent_types)]
 
             conn.execute(
                 """INSERT OR IGNORE INTO consent
-                   (consent_id, client_id, consent_type,
-                    is_granted, recorded_at, source, revoked_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                   (consent_id, client_id, agent_id, consent_type, channel,
+                    is_granted, voice_recording_consent, third_party_asr_consent,
+                    recorded_at, updated_at, source, revoked_at)
+                   VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)""",
                 (
-                    f"CONS{n:03d}", f"C{n:03d}",
-                    consent_types[n % len(consent_types)],
-                    granted, recorded, "DEMO_SEED", revoked
+                    f"CONS{n:03d}", client_id, agent_id,
+                    ctype, ctype.lower(),
+                    granted, recorded, recorded, "DEMO_SEED", revoked
                 )
             )
 
@@ -375,8 +460,9 @@ def seed_database(db_path=None):
                 conn.execute(
                     """INSERT OR IGNORE INTO audit_logs
                        (audit_id, agent_id, client_id, action,
-                        table_name, record_id, details, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                        table_name, record_id, status, decision, reason_code,
+                        details, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, 'ok', 'allow', 'demo_seed', ?, ?)""",
                     (
                         f"AUD{audit_number:03d}",
                         agent_id,

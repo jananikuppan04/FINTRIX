@@ -53,7 +53,7 @@ class Settings:
     jwt_expire_minutes: int = 480
 
     allowed_origins: List[str] = field(default_factory=list)
-    database_path: str = "./backend/fintrix_dev.db"
+    database_path: str = str(REPO_ROOT / "database" / "fintrix.db")
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
@@ -141,8 +141,12 @@ def get_settings() -> Settings:
     else:
         jwt_secret = _EPHEMERAL_DEV_SECRET if is_placeholder else raw_secret
 
-    raw_db_path = os.getenv("DATABASE_PATH", str(BACKEND_DIR / "fintrix_dev.db")).strip()
-    db_path = str(Path(raw_db_path))
+    raw_db_path = os.getenv("DATABASE_PATH", str(REPO_ROOT / "database" / "fintrix.db")).strip()
+    if raw_db_path == ":memory:":
+        db_path = ":memory:"
+    else:
+        candidate_db = Path(raw_db_path)
+        db_path = str(candidate_db if candidate_db.is_absolute() else (REPO_ROOT / candidate_db).resolve())
 
     settings = Settings(
         app_name=os.getenv("APP_NAME", "FINTRIX Backend API").strip(),

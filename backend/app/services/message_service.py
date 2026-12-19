@@ -105,7 +105,13 @@ class MessageDraftService:
                     draft=None,
                 )
 
-        raw = self._ai.respond(parsed, [scoped_client], language=payload.language)
+        raw = self._ai.respond(
+            parsed,
+            [scoped_client],
+            language=payload.language,
+            active_agent_id=agent_id,
+            query_text=payload.custom_note,
+        )
         finalized = self._safety.validate_and_finalize(
             raw=raw,
             intent=parsed,

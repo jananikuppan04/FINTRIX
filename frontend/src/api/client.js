@@ -137,10 +137,34 @@ async function requestJson(
   return payload;
 }
 
+let _healthCache = {
+  promise: null,
+  timestamp: 0,
+};
+
 /**
- * Check backend health (`GET /api/health`).
+ * Check backend health (`GET /api/health`), coalescing duplicate React StrictMode mount checks.
  */
 export async function checkHealth(options = {}) {
+  const isDefaultCall =
+    (!options.baseUrl || options.baseUrl === DEFAULT_BASE_URL) &&
+    (!options.fetchImpl || options.fetchImpl === fetch);
+
+  if (isDefaultCall) {
+    const now = Date.now();
+    if (_healthCache.promise && now - _healthCache.timestamp < 1500) {
+      return _healthCache.promise;
+    }
+    const reqPromise = requestJson('/api/health', { method: 'GET', ...options }).catch((err) => {
+      if (_healthCache.promise === reqPromise) {
+        _healthCache = { promise: null, timestamp: 0 };
+      }
+      throw err;
+    });
+    _healthCache = { promise: reqPromise, timestamp: now };
+    return reqPromise;
+  }
+
   return requestJson('/api/health', { method: 'GET', ...options });
 }
 

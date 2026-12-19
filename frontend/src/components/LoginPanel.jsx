@@ -117,7 +117,7 @@ export function LoginPanel({
                   disabled={isLoading}
                 >
                   <option value="ag1">AG1 — Arun Sharma (C001, C002, C003)</option>
-                  <option value="ag2">AG2 — Meera Nair (C004 Anita)</option>
+                  <option value="ag2">AG2 — Priya Nair (C004 Anita)</option>
                 </select>
               </div>
               <button

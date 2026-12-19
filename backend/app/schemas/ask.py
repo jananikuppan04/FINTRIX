@@ -43,7 +43,7 @@ class ClarificationOption(BaseModel):
 
     client_id: str
     name: str
-    town: str
+    town: Optional[str] = None
     label: str
 
 

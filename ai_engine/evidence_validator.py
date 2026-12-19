@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import Any, Mapping, Optional, Sequence
 
@@ -429,12 +430,12 @@ def _collect_verified_tokens(
 
     for sip in sips:
         if sip.amount_inr is not None:
-            numbers.add(str(sip.amount_inr))
+            numbers.add(_normalize_decimal_str(sip.amount_inr))
         if sip.next_due is not None:
             dates.add(sip.next_due)
     for pol in policies:
         if pol.premium_inr is not None:
-            numbers.add(str(pol.premium_inr))
+            numbers.add(_normalize_decimal_str(pol.premium_inr))
         if pol.renewal_date is not None:
             dates.add(pol.renewal_date)
     for task in tasks:
@@ -597,6 +598,20 @@ def validate_and_resolve_evidence(
     )
 
 
+def _normalize_decimal_str(value: int | float | str) -> str:
+    """Normalize numeric amounts canonically without rounding or truncating paise."""
+    try:
+        dec = Decimal(str(value).replace(",", "").strip())
+    except InvalidOperation:
+        return str(value)
+    if dec == 0:
+        return "0"
+    normalized = format(dec.normalize(), "f")
+    if "." in normalized:
+        normalized = normalized.rstrip("0").rstrip(".")
+    return normalized
+
+
 def verify_response_against_evidence(
     text: str,
     evidence_result: EvidenceValidationResult,
@@ -616,9 +631,7 @@ def verify_response_against_evidence(
             return False
         rupee_raw = rupee_prefix if rupee_prefix is not None else rupee_suffix
         if rupee_raw is not None:
-            normalized = rupee_raw.replace(",", "")
-            if normalized.endswith(".00"):
-                normalized = normalized[:-3]
+            normalized = _normalize_decimal_str(rupee_raw)
             if normalized not in evidence_result.verified_numbers:
                 return False
 
@@ -663,9 +676,7 @@ def verify_response_against_evidence(
 
     verified_years = {d[:4] for d in evidence_result.verified_dates}
     for num_match in _STANDALONE_NUMBER_RE.finditer(normalized_text):
-        raw_num = num_match.group(1).replace(",", "")
-        if raw_num.endswith(".00"):
-            raw_num = raw_num[:-3]
+        raw_num = _normalize_decimal_str(num_match.group(1))
         try:
             numeric_val = float(raw_num)
         except ValueError:

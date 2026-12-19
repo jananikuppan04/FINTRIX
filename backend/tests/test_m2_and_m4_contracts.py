@@ -309,7 +309,12 @@ class FakeM4Repository:
 def test_m4_external_get_repository_loaded_and_verified(tmp_path: Path, monkeypatch) -> None:
     fake_repo = FakeM4Repository()
     fake_module = types.SimpleNamespace(get_repository=lambda _db_path: fake_repo)
-    monkeypatch.setattr(importlib, "import_module", lambda name: fake_module)
+    original_import = importlib.import_module
+    monkeypatch.setattr(
+        importlib,
+        "import_module",
+        lambda name: fake_module if name == "database" else original_import(name),
+    )
 
     settings = Settings(
         app_env="production",
