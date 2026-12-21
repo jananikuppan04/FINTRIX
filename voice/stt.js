@@ -10,6 +10,56 @@ import { normalizeLanguageTag } from './languages.js';
 import { selectMixedScriptAlternative, suggestMixedScriptNormalization } from './codeSwitch.js';
 
 /**
+ * Inspect whether the current page context allows microphone access.
+ * Treats the environment as insecure only when `isSecureContext === false` or an explicit
+ * non-localhost `http:` location is provided, preserving localhost origins and Node test mocks.
+ *
+ * @param {typeof globalThis} [env]
+ */
+export function getSecureContextStatus(env = globalThis) {
+  const rawFlag =
+    typeof env?.isSecureContext === 'boolean'
+      ? env.isSecureContext
+      : typeof env?.window?.isSecureContext === 'boolean'
+        ? env.window.isSecureContext
+        : null;
+  const loc = env?.location || env?.window?.location || null;
+  const protocol = typeof loc?.protocol === 'string' ? loc.protocol.toLowerCase() : '';
+  const hostname = typeof loc?.hostname === 'string' ? loc.hostname.toLowerCase() : '';
+  const isLocalhost =
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '[::1]' ||
+    hostname === '::1' ||
+    hostname.endsWith('.localhost');
+
+  let isSecureContext;
+  if (rawFlag !== null) {
+    isSecureContext = rawFlag;
+  } else if (protocol === 'https:' || isLocalhost) {
+    isSecureContext = true;
+  } else if (protocol === 'http:' && hostname && !isLocalhost) {
+    isSecureContext = false;
+  } else {
+    isSecureContext = null;
+  }
+
+  const blockedByInsecureContext = isSecureContext === false;
+  const diagnostic = blockedByInsecureContext
+    ? 'Microphone access requires a secure context (HTTPS or http://localhost). Open FINTRIX over HTTPS or localhost, or type your question.'
+    : null;
+
+  return {
+    isSecureContext,
+    isLocalhost,
+    protocol: protocol || null,
+    hostname: hostname || null,
+    blockedByInsecureContext,
+    diagnostic,
+  };
+}
+
+/**
  * @param {typeof globalThis} [env]
  * @returns {any | null}
  */
@@ -264,6 +314,18 @@ export class BrowserSpeechToText {
       throw error;
     }
 
+    const secureContext = getSecureContextStatus(this.env);
+    if (secureContext.blockedByInsecureContext) {
+      const error = new VoiceError(
+        VOICE_ERROR_CODES.PERMISSION_DENIED,
+        secureContext.diagnostic,
+        { languageTag, nativeError: 'insecure-context' }
+      );
+      options.onStateChange?.('error');
+      options.onError?.(error);
+      throw error;
+    }
+
     const RecognitionCtor = getSpeechRecognitionConstructor(this.env);
     if (!RecognitionCtor) {
       const error = new VoiceError(
@@ -479,7 +541,7 @@ export class BrowserSpeechToText {
           };
 
           recognition.onresult = (event) => {
-            if (session.settled) {
+            if (session.settled || session.cancelRequested) {
               return;
             }
             const extracted = extractTranscriptFromResults(event?.results, {
@@ -508,6 +570,16 @@ export class BrowserSpeechToText {
               return;
             }
             const nativeError = event?.error || 'unknown';
+            if (session.cancelRequested) {
+              finish(
+                new VoiceError(VOICE_ERROR_CODES.CANCELLED, 'Speech recognition was cancelled.', {
+                  languageTag,
+                  nativeError,
+                }),
+                ''
+              );
+              return;
+            }
             // If user clicked Stop and browser fires 'aborted' before onend, resolve captured speech if any.
             if (nativeError === 'aborted' && session.stopRequested && !session.cancelRequested) {
               const captured = (session.finalTranscript || session.latestInterimTranscript).trim();
@@ -619,10 +691,14 @@ export class BrowserSpeechToText {
    */
   cancel() {
     const session = this.activeSession;
-    if (!session || session.settled) {
+    if (!session || session.settled || session.cancelRequested) {
       return false;
     }
     session.cancelRequested = true;
+    session.finalTranscript = '';
+    session.latestInterimTranscript = '';
+    session.rawFinalTranscript = '';
+    session.rawLatestInterimTranscript = '';
 
     if (!session.recognition) {
       session.settleStopFallback?.();
@@ -667,6 +743,16 @@ export async function listen(language, options = {}) {
  */
 export function stopListening() {
   return defaultSttEngine.stop();
+}
+
+/**
+ * Cancel the currently active speech recognition session and discard unfinished speech.
+ * Safe to call repeatedly or when idle.
+ *
+ * @returns {boolean} True if an active session was cancelled.
+ */
+export function cancelListening() {
+  return defaultSttEngine.cancel();
 }
 
 /**

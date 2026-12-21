@@ -5,11 +5,14 @@ import {
   BrowserAudioRecorder,
   BrowserSpeechToText,
   BrowserTextToSpeech,
+  DEFAULT_PLAYBACK_TIMEOUT_MS,
   VOICE_ERROR_CODES,
   VoiceError,
+  cancelListening,
   cancelRecording,
   createTranscriptState,
   getAudioCaptureCapabilities,
+  getSecureContextStatus,
   getVoiceCapabilities,
   isAudioCaptureSupported,
   isMixedIndicAndEnglish,
@@ -1101,4 +1104,291 @@ test('Stalled navigator.permissions.query does not block capability detection or
   const result = await recPromise;
   assert.equal(result.sizeBytes, 'audio-after-perm-timeout'.length);
   assert.equal(createdStreams[0].tracks[0].stopped, true);
+});
+
+async function withPatchedGlobalProps(props, fn) {
+  const previous = new Map();
+  for (const [key, value] of Object.entries(props)) {
+    previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, {
+      value,
+      configurable: true,
+      writable: true,
+    });
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [key, descriptor] of previous.entries()) {
+      if (descriptor) {
+        Object.defineProperty(globalThis, key, descriptor);
+      } else {
+        delete globalThis[key];
+      }
+    }
+  }
+}
+
+test('cancelListening() discards unfinished transcripts and handles repeated cancellation safely', async () => {
+  const { MockSpeechRecognition, instances } = createMockSpeechRecognitionFactory({
+    onStart(rec) {
+      rec.onstart?.();
+      rec.onresult?.({
+        results: [
+          {
+            isFinal: false,
+            length: 1,
+            0: { transcript: 'Ravi Kumar unfinished', confidence: 0.85 },
+          },
+        ],
+      });
+    },
+    onAbort(rec) {
+      setTimeout(() => {
+        rec.onerror?.({ error: 'aborted' });
+        rec.onend?.();
+      }, 15);
+    },
+  });
+
+  await withPatchedGlobalProps({ SpeechRecognition: MockSpeechRecognition, isSecureContext: true }, async () => {
+    const detailedPromise = listenDetailed('en-IN', { stopTimeoutMs: 50 });
+    await new Promise((r) => setTimeout(r, 5));
+
+    // First cancel cancels active session; second immediate cancel is a safe no-op.
+    assert.equal(cancelListening(), true);
+    assert.equal(cancelListening(), false);
+
+    const detailed = await detailedPromise;
+    assert.equal(detailed.ok, false);
+    assert.equal(detailed.transcript, '');
+    assert.equal(detailed.rawTranscript, '');
+    assert.equal(detailed.suggestedTranscript, '');
+    assert.equal(detailed.error?.code, VOICE_ERROR_CODES.CANCELLED);
+
+    // Calling cancelListening() when idle remains safe.
+    assert.equal(cancelListening(), false);
+
+    // Repeated listen() + cancelListening() also rejects raw listen() without leaking unfinished text.
+    const rawPromise = listen('te-IN', { stopTimeoutMs: 50 });
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(cancelListening(), true);
+    await assert.rejects(
+      () => rawPromise,
+      (err) => err instanceof VoiceError && err.code === VOICE_ERROR_CODES.CANCELLED
+    );
+    assert.equal(instances.length, 2);
+  });
+});
+
+test('stopListening() behavior remains unchanged and still flushes captured speech', async () => {
+  const { MockSpeechRecognition } = createMockSpeechRecognitionFactory({
+    onStart(rec) {
+      rec.onstart?.();
+      rec.onresult?.({
+        results: [
+          {
+            isFinal: true,
+            length: 1,
+            0: { transcript: 'Check Fatima policy renewal', confidence: 0.92 },
+          },
+        ],
+      });
+    },
+    onStop(rec) {
+      rec.onend?.();
+    },
+  });
+
+  await withPatchedGlobalProps({ SpeechRecognition: MockSpeechRecognition, isSecureContext: true }, async () => {
+    const pending = listen('en-IN');
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(stopListening(), true);
+    const transcript = await pending;
+    assert.equal(transcript, 'Check Fatima policy renewal');
+  });
+});
+
+test('TTS watchdog timeout settles stalled playback, cleans up state, and does not report completion', async () => {
+  let cancelCalls = 0;
+  let speakingBehavior = 'hang';
+  const voices = [{ name: 'Google India English', lang: 'en-IN', localService: false, default: true }];
+  const utterances = [];
+
+  class HangingUtterance {
+    constructor(text) {
+      this.text = text;
+      this.voice = null;
+      this.lang = '';
+      this.rate = 1;
+      this.pitch = 1;
+      this.volume = 1;
+      this.onstart = null;
+      this.onend = null;
+      this.onerror = null;
+    }
+  }
+
+  const synth = {
+    speaking: false,
+    pending: false,
+    getVoices: () => voices,
+    speak(utterance) {
+      utterances.push(utterance);
+      this.speaking = true;
+      utterance.onstart?.();
+      if (speakingBehavior === 'complete') {
+        setTimeout(() => {
+          this.speaking = false;
+          utterance.onend?.();
+        }, 5);
+      }
+      // When speakingBehavior === 'hang', neither onend nor onerror ever fires.
+    },
+    cancel() {
+      cancelCalls += 1;
+      this.speaking = false;
+      this.pending = false;
+    },
+  };
+
+  assert.ok(DEFAULT_PLAYBACK_TIMEOUT_MS > 0);
+  const tts = new BrowserTextToSpeech({
+    speechSynthesis: synth,
+    SpeechSynthesisUtterance: HangingUtterance,
+  });
+
+  const states = [];
+  const timedOutResult = await tts.speakDetailed('Your monthly SIP is ₹5,000.', 'en-IN', {
+    playbackTimeoutMs: 25,
+    onStateChange: (s) => states.push(s),
+  });
+
+  assert.equal(timedOutResult.completed, false);
+  assert.equal(timedOutResult.possible, false);
+  assert.equal(timedOutResult.stopped, false);
+  assert.equal(timedOutResult.timedOut, true);
+  assert.equal(timedOutResult.keepTextVisible, true);
+  assert.equal(timedOutResult.error?.code, VOICE_ERROR_CODES.SYNTHESIS_ERROR);
+  assert.equal(timedOutResult.error?.nativeError, 'playback-timeout');
+  assert.equal(tts.isSpeaking(), false);
+  assert.equal(cancelCalls, 1);
+  assert.equal(utterances[0].onend, null);
+  assert.equal(utterances[0].onerror, null);
+  assert.equal(states.includes('error'), true);
+
+  // Wrapper speak() must also return false on timeout.
+  const speakBool = await tts.speak('Still hangs', 'en-IN', { playbackTimeoutMs: 20 });
+  assert.equal(speakBool, false);
+  assert.equal(tts.isSpeaking(), false);
+
+  // Subsequent playback completes normally after watchdog cleanup, and stopSpeaking() still works.
+  speakingBehavior = 'complete';
+  const okAfterTimeout = await tts.speakDetailed('Recovered playback', 'en-IN', {
+    playbackTimeoutMs: 500,
+  });
+  assert.equal(okAfterTimeout.completed, true);
+  assert.equal(okAfterTimeout.possible, true);
+  assert.equal(okAfterTimeout.timedOut, false);
+
+  await withPatchedGlobalProps(
+    { speechSynthesis: synth, SpeechSynthesisUtterance: HangingUtterance },
+    async () => {
+      speakingBehavior = 'hang';
+      const pendingStop = speakDetailed('Manual stop test', 'en-IN', { playbackTimeoutMs: 1000 });
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(stopSpeaking(), true);
+      const stoppedResult = await pendingStop;
+      assert.equal(stoppedResult.stopped, true);
+      assert.equal(stoppedResult.completed, false);
+      assert.equal(stoppedResult.timedOut, false);
+    }
+  );
+});
+
+test('Secure-context diagnostics report insecure origins clearly and preserve localhost/HTTPS behavior', async () => {
+  const { MockSpeechRecognition } = createMockSpeechRecognitionFactory({
+    onStart(rec) {
+      rec.onresult?.({
+        results: [{ isFinal: true, length: 1, 0: { transcript: 'Localhost speech ok', confidence: 0.9 } }],
+      });
+      rec.onend?.();
+    },
+  });
+  const recorderMock = createMockMediaRecorderEnv({
+    onStart(rec) {
+      rec.ondataavailable?.({ data: new Blob(['ok-audio'], { type: 'audio/webm' }) });
+    },
+    onStop(rec) {
+      rec.onstop?.();
+    },
+  });
+
+  // 1. Explicit isSecureContext: false blocks mic cleanly with diagnostic message.
+  const insecureEnv = {
+    isSecureContext: false,
+    location: { protocol: 'http:', hostname: '192.168.1.42' },
+    SpeechRecognition: MockSpeechRecognition,
+    navigator: recorderMock.env.navigator,
+    MediaRecorder: recorderMock.env.MediaRecorder,
+    Blob: recorderMock.env.Blob,
+  };
+
+  const insecureVoiceCaps = await getVoiceCapabilities(insecureEnv);
+  assert.equal(insecureVoiceCaps.isSecureContext, false);
+  assert.equal(insecureVoiceCaps.sttSupported, false);
+  assert.match(insecureVoiceCaps.secureContextDiagnostic || '', /HTTPS or http:\/\/localhost/i);
+
+  const insecureAudioCaps = await getAudioCaptureCapabilities(insecureEnv);
+  assert.equal(insecureAudioCaps.isSecureContext, false);
+  assert.equal(insecureAudioCaps.supported, false);
+  assert.match(insecureAudioCaps.secureContextDiagnostic || '', /secure context/i);
+
+  const insecureStt = new BrowserSpeechToText(insecureEnv);
+  await assert.rejects(
+    () => insecureStt.listen('en-IN'),
+    (err) =>
+      err instanceof VoiceError &&
+      err.code === VOICE_ERROR_CODES.PERMISSION_DENIED &&
+      err.nativeError === 'insecure-context' &&
+      /HTTPS or http:\/\/localhost/i.test(err.message)
+  );
+
+  const insecureRecorder = new BrowserAudioRecorder(insecureEnv);
+  await assert.rejects(
+    () => insecureRecorder.record(),
+    (err) =>
+      err instanceof VoiceError &&
+      err.code === VOICE_ERROR_CODES.PERMISSION_DENIED &&
+      err.nativeError === 'insecure-context'
+  );
+
+  // 2. Localhost origin preserves secure behavior and normal permission handling even over http://.
+  const localhostStatus = getSecureContextStatus({
+    location: { protocol: 'http:', hostname: 'localhost' },
+  });
+  assert.equal(localhostStatus.isSecureContext, true);
+  assert.equal(localhostStatus.isLocalhost, true);
+  assert.equal(localhostStatus.diagnostic, null);
+
+  const secureEnv = {
+    ...recorderMock.env,
+    isSecureContext: true,
+    location: { protocol: 'http:', hostname: 'localhost' },
+    SpeechRecognition: MockSpeechRecognition,
+  };
+  const secureVoiceCaps = await getVoiceCapabilities(secureEnv);
+  assert.equal(secureVoiceCaps.isSecureContext, true);
+  assert.equal(secureVoiceCaps.isLocalhost, true);
+  assert.equal(secureVoiceCaps.sttSupported, true);
+  assert.equal(secureVoiceCaps.secureContextDiagnostic, null);
+
+  const secureAudioCaps = await getAudioCaptureCapabilities(secureEnv);
+  assert.equal(secureAudioCaps.isSecureContext, true);
+  assert.equal(secureAudioCaps.supported, true);
+  assert.equal(secureAudioCaps.secureContextDiagnostic, null);
+
+  const secureStt = new BrowserSpeechToText(secureEnv);
+  const okTranscript = await secureStt.listen('en-IN');
+  assert.equal(okTranscript, 'Localhost speech ok');
 });

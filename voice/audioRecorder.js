@@ -7,7 +7,7 @@
  */
 
 import { VOICE_ERROR_CODES, VoiceError } from './errors.js';
-import { getMicrophonePermissionState } from './stt.js';
+import { getMicrophonePermissionState, getSecureContextStatus } from './stt.js';
 
 /**
  * Provisional default cap (28 seconds) pending M3 confirmation of backend ASR limits.
@@ -83,9 +83,11 @@ export async function getAudioCaptureCapabilities(
   env = globalThis,
   preferredTypes = PREFERRED_AUDIO_MIME_TYPES
 ) {
+  const secureContext = getSecureContextStatus(env);
   const mediaDevicesSupported = typeof env?.navigator?.mediaDevices?.getUserMedia === 'function';
   const mediaRecorderSupported = typeof env?.MediaRecorder === 'function';
-  const supported = isAudioCaptureSupported(env);
+  const apiSupported = isAudioCaptureSupported(env);
+  const supported = apiSupported && !secureContext.blockedByInsecureContext;
   const microphonePermission = await getMicrophonePermissionState(env);
 
   const supportedMimeTypes = [];
@@ -103,8 +105,12 @@ export async function getAudioCaptureCapabilities(
 
   return {
     supported,
+    apiSupported,
     mediaDevicesSupported,
     mediaRecorderSupported,
+    isSecureContext: secureContext.isSecureContext,
+    isLocalhost: secureContext.isLocalhost,
+    secureContextDiagnostic: secureContext.diagnostic,
     microphonePermission,
     supportedMimeTypes,
     preferredMimeType: supportedMimeTypes[0] ?? null,
@@ -212,6 +218,18 @@ export class BrowserAudioRecorder {
    * }>}
    */
   async record(options = {}) {
+    const secureContext = getSecureContextStatus(this.env);
+    if (secureContext.blockedByInsecureContext) {
+      const error = new VoiceError(
+        VOICE_ERROR_CODES.PERMISSION_DENIED,
+        secureContext.diagnostic,
+        { nativeError: 'insecure-context' }
+      );
+      options.onStateChange?.('error');
+      options.onError?.(error);
+      throw error;
+    }
+
     if (!isAudioCaptureSupported(this.env)) {
       const error = new VoiceError(
         VOICE_ERROR_CODES.UNSUPPORTED_BROWSER,
