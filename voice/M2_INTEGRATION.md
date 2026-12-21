@@ -262,4 +262,36 @@ export function VoiceAssistantPanel({ onSubmitQuestion, latestReply }) {
 
 - **Browser Web Speech API Limitation:** `SpeechRecognition.lang` accepts only one locale (`ta-IN`, `te-IN`, or `hi-IN`) per session. Chrome/Edge frequently transcribe embedded English words (`customer`, `account`, `balance`, `transaction`) in Tamil/Telugu/Devanagari script, and Android Chrome may ignore `maxAlternatives > 1`.
 - **Current M5 Scope:** `voice/` prefers valid mixed-script recognizer alternatives when returned by `maxAlternatives` (`5`), preserves `rawTranscript`, and surfaces conservative opt-in financial term suggestions (`suggestMixedScriptNormalization`) for explicit user confirmation. It does **not** guarantee open-vocabulary mixed-script transcription in browser-only mode.
-- **Future M3 Backend Integration Requirement (Not Yet Implemented):** True open-vocabulary Tamil-English, Telugu-English, and Hindi-English code-switching requires capturing raw microphone audio (`MediaRecorder`) in `voice/` and streaming/posting it to an M3 FastAPI proxy endpoint (e.g. `POST /api/voice/transcribe`) backed by a code-mix-capable ASR service (such as **Sarvam AI `Saaras`**, **AI4Bharat `IndicWhisper`**, or **Google Cloud STT v2**) so API keys remain server-only per `ARCHITECTURE.md`.
+- **Future / Integrated M3 Backend Contract (`POST /api/voice/transcribe`):**
+  True open-vocabulary Tamil-English, Telugu-English, and Hindi-English code-switching captures browser microphone audio via M5 (`recordAudio()`) and posts it through M2 to M3's `POST /api/voice/transcribe` proxy (backed by **Sarvam AI `Saaras v4`** `codemix`, with credentials kept strictly on the backend).
+
+---
+
+## 7. Audio Capture (`recordAudio`) & M3 / M4 Integration Constraints
+
+### `recordAudio(options?)` Configuration (M5-Owned)
+- **`maxDurationMs?: number`** — Defaults to `DEFAULT_MAX_RECORDING_DURATION_MS` (`28000` ms), keeping captures safely under M3's `SARVAM_MAX_DURATION_SECONDS = 30` synchronous REST limit.
+- **`minDurationMs?: number`** — Optional minimum capture duration in ms. Defaults to `DEFAULT_MIN_RECORDING_DURATION_MS` (`0`, preserving existing behavior). When `> 0`, captures shorter than `minDurationMs` reject with `VoiceError(EMPTY_RECORDING)` (`nativeError: 'below-min-duration'`), release microphone tracks, and preserve existing typed text.
+- **`timesliceMs?: number`** — Optional chunk interval passed to `MediaRecorder.start(timesliceMs)`. When omitted or `<= 0`, M5 calls `MediaRecorder.start()` without arguments so one blob is emitted on stop. Note: enabling `timesliceMs` controls chunk emission frequency only; it does **not** add `Info.Duration` headers to browser WebM streams.
+- **Duration measurement limitation:** `result.durationMs` measures wall-clock elapsed milliseconds from `MediaRecorder.onstart` (with a safe fallback to `recorder.start()` when `onstart` is delayed/unavailable). It is **not** decoded container audio duration, and non-empty blob bytes always keep `speechDetected: null` until ASR verifies speech.
+
+### Preferred MIME Types & Extensions (M5-Owned)
+1. `audio/webm;codecs=opus` → `fintrix-query.webm`
+2. `audio/webm` → `fintrix-query.webm`
+3. `audio/ogg;codecs=opus` → `fintrix-query.ogg`
+4. `audio/mp4` → `fintrix-query.m4a`
+- If none report supported via `MediaRecorder.isTypeSupported()`, M5 omits `mimeType` and falls back to the browser's default recorder format.
+
+### M3 Upload Constraints & Known Integration Risks (Non-M5 Dependencies)
+- **M3 Size & Duration Caps (`backend/`):** `SARVAM_MAX_AUDIO_MB = 5` (5 MB max upload) and `SARVAM_MAX_DURATION_SECONDS = 30`. M2/M5 should not upload empty or oversized blobs (`POST /api/voice/transcribe` multipart file field must be named `file`).
+- **M3 Mandatory `client_id` & M4 Dual Consent (`backend/` + `database/`):** Under current M3 `action_safety.py`, `POST /api/voice/transcribe` **requires** `client_id` AND requires **both** `voice_recording_consent === true` and `third_party_asr_consent === true` in M4. Missing `client_id` or missing dual consent fails closed with `HTTP 403` (`voice_consent_required`). (Seeded demo rows default to `0, 0` until updated in M4.)
+- **Known WebM Validation Compatibility Risk (`backend/`):** Live Chrome/Edge `MediaRecorder` `audio/webm;codecs=opus` streams typically omit EBML `Info.Duration` and use streaming unknown-size `Segment`/`Cluster` elements. M3 `audio_validation.py` currently relies on `Info.Duration` or increasing `Cluster`/`SimpleBlock` timestamps with depth-limited recursion, so short or real browser WebM uploads may trigger `422 invalid_audio` until M3 duration extraction is updated and verified with live browser fixtures.
+
+### Responsibility Split
+
+| Layer | Owns |
+|---|---|
+| **M5 (`voice/`)** | Browser STT/TTS, `MediaRecorder` capture, `minDurationMs`/`maxDurationMs`/`timesliceMs`, MIME probing, secure-context diagnostics, track & timer cleanup |
+| **M2 (`frontend/`)** | UI controls, `cancelListening()` & async client/language-switch guards, pre-flight `client_id`/consent messaging, passing captured Blobs to M3, keeping transcripts editable |
+| **M3 (`backend/`)** | Auth/rate limits, multipart & streaming WebM/audio validation, `action_safety` consent enforcement, Sarvam proxy (`SARVAM_API_KEY` stays server-only) |
+| **M4 (`database/`)** | Persisting and updating `voice_recording_consent` and `third_party_asr_consent` per client |
