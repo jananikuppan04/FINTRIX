@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { cancelRecording, stopListening, stopSpeaking } from '@voice/index.js';
+import { cancelListening, cancelRecording, stopSpeaking } from '@voice/index.js';
 import {
   ApiError,
   askAssistant,
@@ -208,7 +208,7 @@ export default function App() {
   }, [selectedClient?.client_id]);
 
   function handleLanguageChange(nextLanguage) {
-    stopListening();
+    cancelListening();
     stopSpeaking();
     cancelRecording();
     manualLanguageRef.current = true;
@@ -220,7 +220,7 @@ export default function App() {
   }
 
   const handleSignOut = useCallback((notice = '') => {
-    stopListening();
+    cancelListening();
     stopSpeaking();
     cancelRecording();
     contextVersionRef.current += 1;
@@ -425,7 +425,7 @@ export default function App() {
     if (nextId === selectedClientId) {
       return;
     }
-    stopListening();
+    cancelListening();
     stopSpeaking();
     cancelRecording();
     contextVersionRef.current += 1;
@@ -505,8 +505,9 @@ export default function App() {
   }
 
   async function handleClarificationChoice({ originalQuestion, language: queryLang, option }) {
-    stopListening();
+    cancelListening();
     stopSpeaking();
+    cancelRecording();
     contextVersionRef.current += 1;
     setSelectedClientId(option.client_id);
     setMessages([]);

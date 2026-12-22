@@ -295,6 +295,7 @@ export class BrowserAudioRecorder {
         mimeType: '',
         startedAt: 0,
         fallbackStartedAt: 0,
+        stopRequestedAt: 0,
         emittedRecordingState: false,
         stopRequested: false,
         cancelRequested: false,
@@ -334,6 +335,7 @@ export class BrowserAudioRecorder {
         session.settled = true;
         clearTimers();
         session.cleanup();
+        session.chunks = [];
         stopMediaStreamTracks(session.stream);
         session.stream = null;
         session.recorder = null;
@@ -385,7 +387,8 @@ export class BrowserAudioRecorder {
         }
 
         const effectiveStart = session.startedAt > 0 ? session.startedAt : session.fallbackStartedAt;
-        const durationMs = effectiveStart > 0 ? Math.max(0, Date.now() - effectiveStart) : 0;
+        const effectiveEnd = session.stopRequestedAt > 0 ? session.stopRequestedAt : Date.now();
+        const durationMs = effectiveStart > 0 ? Math.max(0, effectiveEnd - effectiveStart) : 0;
 
         if (minDurationMs > 0 && durationMs < minDurationMs) {
           finish(
@@ -609,6 +612,13 @@ export class BrowserAudioRecorder {
       return false;
     }
     session.stopRequested = true;
+    if (session.stopRequestedAt === 0) {
+      session.stopRequestedAt = Date.now();
+    }
+    if (session.tickTimerId !== null) {
+      clearInterval(session.tickTimerId);
+      session.tickTimerId = null;
+    }
 
     if (!session.recorder) {
       session.finalizeChunks?.();
@@ -643,7 +653,7 @@ export class BrowserAudioRecorder {
    */
   cancel() {
     const session = this.activeSession;
-    if (!session || session.settled) {
+    if (!session || session.settled || session.cancelRequested) {
       return false;
     }
     session.cancelRequested = true;

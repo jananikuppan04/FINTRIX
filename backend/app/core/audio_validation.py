@@ -407,61 +407,149 @@ def _read_ebml_vint_size(data: bytes, pos: int) -> Tuple[Optional[int], int]:
     return val, pos + length
 
 
+_WEBM_SEGMENT_ID = 0x18538067
+_WEBM_INFO_ID = 0x1549A966
+_WEBM_TIMESTAMPSCALE_ID = 0x2AD7B1
+_WEBM_DURATION_ID = 0x4489
+_WEBM_CLUSTER_ID = 0x1F43B675
+_WEBM_CLUSTER_TS_ID = 0xE7
+_WEBM_SIMPLE_BLOCK_ID = 0xA3
+_WEBM_BLOCK_GROUP_ID = 0xA0
+_WEBM_BLOCK_ID = 0xA1
+_WEBM_BLOCK_DURATION_ID = 0x9B
+
+# Master Segment children that terminate an unknown-size Cluster per WebM/Matroska spec.
+_WEBM_SEGMENT_CHILD_IDS = {
+    0x114D9B74,  # SeekHead
+    _WEBM_INFO_ID,
+    0x1654AE6B,  # Tracks
+    _WEBM_CLUSTER_ID,
+    0x1C53BB6B,  # Cues
+    0x1941A469,  # Attachments
+    0x1043A770,  # Chapters
+    0x1254C367,  # Tags
+}
+
+
 def _extract_webm_duration_seconds(data: bytes) -> float:
-    """Parse EBML Segment/Info Duration or fallback to Cluster timestamps for live MediaRecorder WebM."""
-    pos = 0
+    """Parse EBML Segment/Info Duration or streaming Cluster/Block timestamps for MediaRecorder WebM."""
     timecode_scale_ns = 1_000_000  # WebM default: 1 ms per tick
     info_duration_ticks: Optional[float] = None
     min_ts_ticks: Optional[int] = None
     max_ts_ticks: Optional[int] = None
 
-    def scan_elements(start: int, end: int, depth: int = 0) -> None:
-        nonlocal timecode_scale_ns, info_duration_ticks, min_ts_ticks, max_ts_ticks
-        if depth > 4:
-            return
+    def record_ts(ts_ticks: int) -> None:
+        nonlocal min_ts_ticks, max_ts_ticks
+        if min_ts_ticks is None or ts_ticks < min_ts_ticks:
+            min_ts_ticks = ts_ticks
+        if max_ts_ticks is None or ts_ticks > max_ts_ticks:
+            max_ts_ticks = ts_ticks
+
+    def scan_info(start: int, end: int) -> None:
+        nonlocal timecode_scale_ns, info_duration_ticks
         cur = start
-        current_cluster_ts = 0
         while cur < end:
             eid, after_id = _read_ebml_vint_id(data, cur)
             esize, payload_start = _read_ebml_vint_size(data, after_id)
-            payload_end = end if esize is None else min(end, payload_start + esize)
-
-            if eid in {0x18538067, 0x1549A966, 0x1F43B675}:  # Segment, Info, Cluster
-                scan_elements(payload_start, payload_end, depth + 1)
-            elif eid == 0x2AD7B1:  # TimestampScale
+            if esize is None:
+                raise ValueError("Unknown-size leaf element in Info")
+            payload_end = min(end, payload_start + esize)
+            if eid == _WEBM_TIMESTAMPSCALE_ID:
                 length = payload_end - payload_start
                 if 1 <= length <= 8:
-                    timecode_scale_ns = int.from_bytes(data[payload_start:payload_end], "big")
-            elif eid == 0x4489:  # Duration
+                    scale_val = int.from_bytes(data[payload_start:payload_end], "big")
+                    if scale_val > 0:
+                        timecode_scale_ns = scale_val
+            elif eid == _WEBM_DURATION_ID:
                 length = payload_end - payload_start
                 if length == 4:
                     info_duration_ticks = struct.unpack(">f", data[payload_start:payload_end])[0]
                 elif length == 8:
                     info_duration_ticks = struct.unpack(">d", data[payload_start:payload_end])[0]
-            elif eid == 0xE7:  # Cluster Timestamp
-                length = payload_end - payload_start
-                if 1 <= length <= 8:
-                    current_cluster_ts = int.from_bytes(data[payload_start:payload_end], "big")
-                    if min_ts_ticks is None or current_cluster_ts < min_ts_ticks:
-                        min_ts_ticks = current_cluster_ts
-                    if max_ts_ticks is None or current_cluster_ts > max_ts_ticks:
-                        max_ts_ticks = current_cluster_ts
-            elif eid == 0xA3 and payload_end - payload_start >= 4:  # SimpleBlock
+            cur = payload_end
+
+    def scan_block_group(start: int, end: int, cluster_ts: int) -> None:
+        cur = start
+        block_ts: Optional[int] = None
+        block_dur: Optional[int] = None
+        while cur < end:
+            eid, after_id = _read_ebml_vint_id(data, cur)
+            esize, payload_start = _read_ebml_vint_size(data, after_id)
+            if esize is None:
+                break
+            payload_end = min(end, payload_start + esize)
+            if eid == _WEBM_BLOCK_ID and payload_end - payload_start >= 4:
                 _, after_track = _read_ebml_vint_size(data, payload_start)
                 if after_track + 2 <= payload_end:
                     rel_ts = struct.unpack(">h", data[after_track : after_track + 2])[0]
-                    block_ts = current_cluster_ts + rel_ts
-                    if min_ts_ticks is None or block_ts < min_ts_ticks:
-                        min_ts_ticks = block_ts
-                    if max_ts_ticks is None or block_ts > max_ts_ticks:
-                        max_ts_ticks = block_ts
-
+                    block_ts = cluster_ts + rel_ts
+                    record_ts(block_ts)
+            elif eid == _WEBM_BLOCK_DURATION_ID:
+                length = payload_end - payload_start
+                if 1 <= length <= 8:
+                    block_dur = int.from_bytes(data[payload_start:payload_end], "big")
             cur = payload_end
-            if cur <= start and esize is None:
-                break
+        if block_ts is not None and block_dur is not None and block_dur > 0:
+            record_ts(block_ts + block_dur)
+
+    def scan_cluster(start: int, end: int, unknown_size: bool) -> int:
+        cur = start
+        current_cluster_ts = 0
+        while cur < end:
+            eid, after_id = _read_ebml_vint_id(data, cur)
+            if unknown_size and eid in _WEBM_SEGMENT_CHILD_IDS:
+                return cur
+            esize, payload_start = _read_ebml_vint_size(data, after_id)
+            if esize is None:
+                return end
+            payload_end = min(end, payload_start + esize)
+            if eid == _WEBM_CLUSTER_TS_ID:
+                length = payload_end - payload_start
+                if 1 <= length <= 8:
+                    current_cluster_ts = int.from_bytes(data[payload_start:payload_end], "big")
+                    record_ts(current_cluster_ts)
+            elif eid == _WEBM_SIMPLE_BLOCK_ID and payload_end - payload_start >= 4:
+                _, after_track = _read_ebml_vint_size(data, payload_start)
+                if after_track + 2 <= payload_end:
+                    rel_ts = struct.unpack(">h", data[after_track : after_track + 2])[0]
+                    record_ts(current_cluster_ts + rel_ts)
+            elif eid == _WEBM_BLOCK_GROUP_ID:
+                scan_block_group(payload_start, payload_end, current_cluster_ts)
+            cur = payload_end
+        return cur
 
     try:
-        scan_elements(pos, len(data))
+        pos = 0
+        total = len(data)
+        while pos < total:
+            eid, after_id = _read_ebml_vint_id(data, pos)
+            esize, payload_start = _read_ebml_vint_size(data, after_id)
+            payload_end = total if esize is None else min(total, payload_start + esize)
+
+            if eid == _WEBM_SEGMENT_ID:
+                seg_cur = payload_start
+                while seg_cur < payload_end:
+                    child_id, child_after = _read_ebml_vint_id(data, seg_cur)
+                    child_size, child_payload = _read_ebml_vint_size(data, child_after)
+                    child_unknown = child_size is None
+                    child_end = payload_end if child_unknown else min(payload_end, child_payload + child_size)
+
+                    if child_id == _WEBM_INFO_ID:
+                        if child_unknown:
+                            break
+                        scan_info(child_payload, child_end)
+                        seg_cur = child_end
+                    elif child_id == _WEBM_CLUSTER_ID:
+                        seg_cur = scan_cluster(child_payload, child_end, unknown_size=child_unknown)
+                    else:
+                        if child_unknown:
+                            break
+                        seg_cur = child_end
+                pos = payload_end
+            else:
+                if esize is None:
+                    break
+                pos = payload_end
     except ValueError as exc:
         raise ValidationDomainError("Corrupt WebM container structure.", code="invalid_audio") from exc
 

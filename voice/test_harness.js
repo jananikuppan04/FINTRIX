@@ -1,6 +1,8 @@
 import {
   DEFAULT_MAX_RECORDING_DURATION_MS,
+  DEFAULT_PLAYBACK_TIMEOUT_MS,
   SUPPORTED_LANGUAGES,
+  cancelListening,
   cancelRecording,
   createTranscriptState,
   getAudioCaptureCapabilities,
@@ -28,6 +30,8 @@ const capsTableBody = document.getElementById('caps-table-body');
 
 const startListenBtn = document.getElementById('start-listen-btn');
 const stopListenBtn = document.getElementById('stop-listen-btn');
+const cancelListenBtn = document.getElementById('cancel-listen-btn');
+const bilingualPresetBtns = document.querySelectorAll('.bilingual-preset-btn');
 const clearInputBtn = document.getElementById('clear-input-btn');
 const interimBox = document.getElementById('interim-box');
 const rawOutputCard = document.getElementById('raw-output-card');
@@ -42,6 +46,7 @@ const sttStatus = document.getElementById('stt-status');
 const submittedPreview = document.getElementById('submitted-preview');
 
 const loadSampleBtn = document.getElementById('load-sample-btn');
+const playbackTimeoutInput = document.getElementById('playback-timeout-input');
 const speakBtn = document.getElementById('speak-btn');
 const stopSpeakBtn = document.getElementById('stop-speak-btn');
 const ttsInput = document.getElementById('tts-input');
@@ -49,6 +54,8 @@ const visibleResponseText = document.getElementById('visible-response-text');
 const ttsStatus = document.getElementById('tts-status');
 const audioCapsSummary = document.getElementById('audio-caps-summary');
 const maxDurationInput = document.getElementById('max-duration-input');
+const minDurationInput = document.getElementById('min-duration-input');
+const timesliceInput = document.getElementById('timeslice-input');
 const startRecordBtn = document.getElementById('start-record-btn');
 const stopRecordBtn = document.getElementById('stop-record-btn');
 const cancelRecordBtn = document.getElementById('cancel-record-btn');
@@ -88,16 +95,19 @@ async function refreshCapabilities() {
     const mimeList = audioCaps.supportedMimeTypes.length > 0
       ? audioCaps.supportedMimeTypes.join(', ')
       : 'None reported via isTypeSupported()';
+    const audioSecureHint = audioCaps.secureContextDiagnostic
+      ? ` | ${audioCaps.secureContextDiagnostic}`
+      : '';
     setStatus(
       audioCapsSummary,
       `MediaRecorder: ${audioCaps.supported ? 'Supported' : 'Unsupported'} | Mic Permission: ${
         audioCaps.microphonePermission
-      } | Preferred MIME: ${audioCaps.preferredMimeType || 'browser default'} | Supported MIMEs: ${mimeList}`,
+      } | Preferred MIME: ${audioCaps.preferredMimeType || 'browser default'} | Supported MIMEs: ${mimeList}${audioSecureHint}`,
       audioCaps.supported ? 'ok' : 'warn'
     );
     startRecordBtn.disabled = !audioCaps.supported;
     logEvent(
-      `Audio capture capabilities: supported=${audioCaps.supported}, preferred=${
+      `Audio capture capabilities: supported=${audioCaps.supported}, isSecureContext=${audioCaps.isSecureContext}, preferred=${
         audioCaps.preferredMimeType || 'none'
       }, mimes=[${mimeList}].`
     );
@@ -108,9 +118,9 @@ async function refreshCapabilities() {
 
   try {
     const caps = await getVoiceCapabilities();
-    const secureHint = window.isSecureContext
-      ? 'Secure context: OK'
-      : 'Non-secure origin: microphone/Web Speech API requires HTTPS or localhost';
+    const secureHint = caps.secureContextDiagnostic
+      ? caps.secureContextDiagnostic
+      : 'Secure context: OK';
     setStatus(
       capsSummary,
       `STT: ${caps.sttSupported ? 'Supported' : 'Unsupported'} | TTS: ${
@@ -146,7 +156,34 @@ transcriptInput.addEventListener('input', () => {
 });
 
 ttsInput.addEventListener('input', syncVisibleReply);
-languageSelect.addEventListener('change', loadSampleReply);
+languageSelect.addEventListener('change', () => {
+  cancelListening();
+  stopSpeaking();
+  cancelRecording();
+  loadSampleReply();
+  logEvent(`Language switched to ${languageSelect.value}; cancelled active voice sessions.`);
+});
+for (const presetBtn of bilingualPresetBtns) {
+  presetBtn.addEventListener('click', () => {
+    const targetLang = presetBtn.dataset.lang;
+    const phrase = presetBtn.dataset.phrase || '';
+    cancelListening();
+    stopSpeaking();
+    cancelRecording();
+    if (targetLang) {
+      languageSelect.value = targetLang;
+    }
+    loadSampleReply();
+    ttsInput.value = phrase;
+    syncVisibleReply();
+    setStatus(
+      sttStatus,
+      `Preset loaded (${targetLang}): speak "${phrase}" into STT or Audio Capture.`,
+      'ok'
+    );
+    logEvent(`Loaded bilingual test preset (${targetLang}): "${phrase}"`);
+  });
+}
 refreshCapsBtn.addEventListener('click', refreshCapabilities);
 loadSampleBtn.addEventListener('click', loadSampleReply);
 
@@ -174,6 +211,7 @@ startListenBtn.addEventListener('click', async () => {
   const language = languageSelect.value;
   startListenBtn.disabled = true;
   stopListenBtn.disabled = false;
+  cancelListenBtn.disabled = false;
   pendingSuggestion = '';
   rawOutputCard.hidden = true;
   suggestionCard.hidden = true;
@@ -199,6 +237,7 @@ startListenBtn.addEventListener('click', async () => {
 
   startListenBtn.disabled = false;
   stopListenBtn.disabled = true;
+  cancelListenBtn.disabled = true;
 
   if (result.ok) {
     const next = draftState.applyVoiceTranscript(result.transcript);
@@ -227,14 +266,23 @@ startListenBtn.addEventListener('click', async () => {
     const preserved = draftState.preserveOnVoiceFailure(result.error);
     transcriptInput.value = preserved.text;
     interimBox.textContent = 'Voice capture did not produce text. Typed input remains active.';
-    setStatus(sttStatus, `${result.error.code}: ${result.error.message}`, 'err');
-    logEvent(`STT error [${result.error.code}]: ${result.error.message}`);
+    setStatus(
+      sttStatus,
+      `${result.error.code}: ${result.error.message}`,
+      result.error.code === 'CANCELLED' ? 'warn' : 'err'
+    );
+    logEvent(`STT ended [${result.error.code}]: ${result.error.message}`);
   }
 });
 
 stopListenBtn.addEventListener('click', () => {
   const stopped = stopListening();
   logEvent(`stopListening() called -> ${stopped}`);
+});
+
+cancelListenBtn.addEventListener('click', () => {
+  const cancelled = cancelListening();
+  logEvent(`cancelListening() called -> ${cancelled}`);
 });
 
 submitQuestionBtn.addEventListener('click', () => {
@@ -252,13 +300,18 @@ submitQuestionBtn.addEventListener('click', () => {
 speakBtn.addEventListener('click', async () => {
   const language = languageSelect.value;
   const text = ttsInput.value;
+  const parsedTimeout = Number(playbackTimeoutInput?.value);
+  const playbackTimeoutMs =
+    Number.isFinite(parsedTimeout) && parsedTimeout >= 250
+      ? parsedTimeout
+      : DEFAULT_PLAYBACK_TIMEOUT_MS;
   syncVisibleReply();
   speakBtn.disabled = true;
   stopSpeakBtn.disabled = false;
-  setStatus(ttsStatus, `Preparing playback in ${language}...`);
-  logEvent(`speakDetailed("${text.slice(0, 40)}...", "${language}")`);
+  setStatus(ttsStatus, `Preparing playback in ${language} (watchdog ${playbackTimeoutMs} ms)...`);
+  logEvent(`speakDetailed("${text.slice(0, 40)}...", "${language}", timeout=${playbackTimeoutMs})`);
 
-  const result = await speakDetailed(text, language);
+  const result = await speakDetailed(text, language, { playbackTimeoutMs });
   speakBtn.disabled = false;
   stopSpeakBtn.disabled = true;
 
@@ -296,6 +349,10 @@ startRecordBtn.addEventListener('click', async () => {
   const parsedMax = Number(maxDurationInput.value);
   const maxDurationMs =
     Number.isFinite(parsedMax) && parsedMax >= 1000 ? parsedMax : DEFAULT_MAX_RECORDING_DURATION_MS;
+  const parsedMin = Number(minDurationInput?.value);
+  const minDurationMs = Number.isFinite(parsedMin) && parsedMin >= 0 ? parsedMin : 0;
+  const parsedSlice = Number(timesliceInput?.value);
+  const timesliceMs = Number.isFinite(parsedSlice) && parsedSlice > 0 ? parsedSlice : undefined;
 
   revokeLastAudioUrl();
   recordedAudioPlayer.removeAttribute('src');
@@ -303,12 +360,17 @@ startRecordBtn.addEventListener('click', async () => {
   startRecordBtn.disabled = true;
   stopRecordBtn.disabled = false;
   cancelRecordBtn.disabled = false;
-  setStatus(recordStatus, `Starting MediaRecorder capture (max ${maxDurationMs} ms)...`);
-  logEvent(`recordAudio() started (maxDurationMs=${maxDurationMs}).`);
+  setStatus(
+    recordStatus,
+    `Starting MediaRecorder capture (max ${maxDurationMs} ms, min ${minDurationMs} ms${timesliceMs ? `, slice ${timesliceMs} ms` : ''})...`
+  );
+  logEvent(`recordAudio() started (max=${maxDurationMs}, min=${minDurationMs}, slice=${timesliceMs || 'none'}).`);
 
   try {
     const result = await recordAudio({
       maxDurationMs,
+      minDurationMs,
+      timesliceMs,
       onStateChange: (state) => {
         if (state === 'recording') {
           setStatus(recordStatus, 'Recording audio... Speak now or click Stop / Cancel.', 'ok');
@@ -364,6 +426,12 @@ window.addEventListener('unhandledrejection', (event) => {
 window.addEventListener('beforeunload', () => {
   revokeLastAudioUrl();
 });
+
+if (window.speechSynthesis && typeof window.speechSynthesis.addEventListener === 'function') {
+  window.speechSynthesis.addEventListener('voiceschanged', () => {
+    refreshCapabilities();
+  });
+}
 
 window.__FINTRIX_HARNESS_READY__ = true;
 loadSampleReply();

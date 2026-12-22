@@ -1711,3 +1711,59 @@ test('Audio capture releases mic tracks and cleans up timers on start() throw an
   assert.equal(asyncRecorder.stop(), false);
   assert.equal(asyncRecorder.cancel(), false);
 });
+
+test('Code-switch glossary handles bilingual savings/details hints conservatively without touching generic words', () => {
+  const ta = suggestMixedScriptNormalization('எனக்கு சேவிங்ஸ் அக்கவுண்ட் டீடெயில்ஸ் சொல்லுங்கள்', 'ta-IN');
+  assert.equal(ta.hasChanges, true);
+  assert.equal(ta.suggestedTranscript, 'எனக்கு savings account details சொல்லுங்கள்');
+
+  const te = suggestMixedScriptNormalization('నాకు సేవింగ్స్ అకౌంట్ డీటెయిల్స్ చెప్పండి', 'te-IN');
+  assert.equal(te.hasChanges, true);
+  assert.equal(te.suggestedTranscript, 'నాకు savings account details చెప్పండి');
+
+  const hi = suggestMixedScriptNormalization('प्लीज मेरे सेविंग्स अकाउंट डिटेल्स और बैलेंस बताइए', 'hi-IN');
+  assert.equal(hi.hasChanges, true);
+  // Note: generic word 'प्लीज' is never blindly rewritten; only verified domain terms change.
+  assert.equal(hi.suggestedTranscript, 'प्लीज मेरे savings account details और balance बताइए');
+});
+
+test('BrowserAudioRecorder freeze-on-stop duration, duplicate cancel(), and onerror cleanup edge cases', async () => {
+  // 1. Repeated cancel() is a safe no-op on second call before onstop.
+  const dupMock = createMockMediaRecorderEnv({
+    onStart(rec) {
+      rec.ondataavailable?.({ data: new Blob(['x'], { type: 'audio/webm' }) });
+    },
+    onStop(rec) {
+      setTimeout(() => rec.onstop?.(), 15);
+    },
+  });
+  const dupRec = new BrowserAudioRecorder(dupMock.env);
+  const dupPromise = dupRec.record();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(dupRec.cancel(), true);
+  assert.equal(dupRec.cancel(), false);
+  await assert.rejects(
+    () => dupPromise,
+    (err) => err instanceof VoiceError && err.code === VOICE_ERROR_CODES.CANCELLED
+  );
+  assert.equal(dupMock.createdStreams[0].tracks[0].stopped, true);
+
+  // 2. Stalled onstop timeout freezes durationMs at stop() time so minDurationMs cannot be bypassed.
+  const stalledMinMock = createMockMediaRecorderEnv({
+    onStart(rec) {
+      rec.ondataavailable?.({ data: new Blob(['hdr'], { type: 'audio/webm' }) });
+    },
+    onStop() {
+      // Simulate stalled onstop: browser never invokes rec.onstop
+    },
+  });
+  const stalledMinRec = new BrowserAudioRecorder(stalledMinMock.env);
+  const pStalledMin = stalledMinRec.record({ minDurationMs: 80, stopTimeoutMs: 100 });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(stalledMinRec.stop(), true);
+  await assert.rejects(
+    () => pStalledMin,
+    (err) => err instanceof VoiceError && err.nativeError === 'below-min-duration'
+  );
+  assert.equal(stalledMinMock.createdStreams[0].tracks[0].stopped, true);
+});

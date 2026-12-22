@@ -56,6 +56,40 @@ def _make_webm_bytes(duration_seconds: float) -> bytes:
     return ebml_header + segment
 
 
+def _ebml_unknown_size_element(eid_bytes: bytes, payload: bytes) -> bytes:
+    return eid_bytes + b"\x01\xff\xff\xff\xff\xff\xff\xff" + payload
+
+
+def _make_streaming_webm_bytes(
+    cluster_timestamps_ms: list[int],
+    *,
+    last_block_rel_ms: int = 40,
+    use_block_group: bool = False,
+) -> bytes:
+    """Build a live-MediaRecorder-style WebM without Info.Duration and with unknown-size Segment/Clusters."""
+    ebml_header = _ebml_element(
+        b"\x1a\x45\xdf\xa3",
+        _ebml_element(b"\x42\x82", b"webm"),
+    )
+    ts_scale = _ebml_element(b"\x2a\xd7\xb1", (1_000_000).to_bytes(4, "big"))
+    info = _ebml_element(b"\x15\x49\xa9\x66", ts_scale)
+    tracks = _ebml_element(b"\x16\x54\xae\x6b", b"\x00\x00\x00\x00")
+
+    clusters = bytearray()
+    for idx, ts_ms in enumerate(cluster_timestamps_ms):
+        cluster_ts_el = _ebml_element(b"\xe7", ts_ms.to_bytes(4, "big"))
+        rel_ts = last_block_rel_ms if idx == len(cluster_timestamps_ms) - 1 else 0
+        block_payload = b"\x81" + struct.pack(">h", rel_ts) + b"\x80\xaa\xbb"
+        if use_block_group:
+            block_item = _ebml_element(b"\xa0", _ebml_element(b"\xa1", block_payload))
+        else:
+            block_item = _ebml_element(b"\xa3", block_payload)
+        clusters.extend(_ebml_unknown_size_element(b"\x1f\x43\xb6\x75", cluster_ts_el + block_item))
+
+    segment = _ebml_unknown_size_element(b"\x18\x53\x80\x67", info + tracks + bytes(clusters))
+    return ebml_header + segment
+
+
 class VoiceConsentFakeM4(FakeM4Repository):
     """Fake M4 repository extended to return voice & third-party ASR consent flags."""
 
@@ -363,6 +397,103 @@ def test_voice_empty_corrupt_unsupported_oversized_and_overduration(tmp_path: Pa
             params=None,
         )
         assert big_json.status_code == 413
+
+
+def test_streaming_webm_unknown_size_clusters_and_real_m4_consent_flow(tmp_path: Path, monkeypatch) -> None:
+    """Verify MediaRecorder-style unknown-size WebM streams (no Info.Duration) and real M4 consent enforcement."""
+    from app.core.audio_validation import validate_audio_upload
+
+    # 1. Unknown-size Segment with 6 unknown-size Clusters (> old depth limit 4) and no Info.Duration
+    streaming_ok = _make_streaming_webm_bytes([0, 1000, 2000, 3000, 4000, 5000], last_block_rel_ms=120)
+    validated = validate_audio_upload(
+        BoundedAudioUpload(
+            audio_buffer=io.BytesIO(streaming_ok),
+            filename="fintrix-query.webm",
+            declared_content_type="audio/webm;codecs=opus",
+            fields={},
+        ),
+        max_duration_seconds=30.0,
+    )
+    assert validated.container == "webm"
+    assert validated.mime_type == "audio/webm"
+    assert validated.duration_seconds == 5.12
+
+    # 2. BlockGroup-based streaming WebM with >30s duration is rejected
+    over_duration_streaming = _make_streaming_webm_bytes([0, 10000, 20000, 30500], use_block_group=True)
+    with pytest.raises(Exception) as exc_info:
+        validate_audio_upload(
+            BoundedAudioUpload(
+                audio_buffer=io.BytesIO(over_duration_streaming),
+                filename="long-stream.webm",
+                declared_content_type="audio/webm",
+                fields={},
+            ),
+            max_duration_seconds=30.0,
+        )
+    assert getattr(exc_info.value, "code", None) == "audio_duration_exceeded"
+
+    # 3. Single-timestamp empty duration streaming WebM is rejected cleanly (422 invalid_audio)
+    zero_dur_streaming = _make_streaming_webm_bytes([0], last_block_rel_ms=0)
+    with pytest.raises(Exception) as zero_exc:
+        validate_audio_upload(
+            BoundedAudioUpload(
+                audio_buffer=io.BytesIO(zero_dur_streaming),
+                filename="zero.webm",
+                declared_content_type="audio/webm",
+                fields={},
+            ),
+            max_duration_seconds=30.0,
+        )
+    assert getattr(zero_exc.value, "code", None) == "invalid_audio"
+
+    # 4. Real M4 integration (no fake M4): seeded C002 has voice+ASR consent, C001 fails closed (403)
+    settings = _voice_settings(tmp_path)
+    app = create_app(settings=settings)
+
+    class FakeSarvamCodemixResp:
+        status_code = 200
+        headers: Dict[str, str] = {}
+
+        def json(self) -> dict:
+            return {
+                "request_id": "sarvam-stream-001",
+                "transcript": "Please मेरे account का balance बताइए",
+                "language_code": "hi-IN",
+                "language_probability": 0.91,
+            }
+
+    original_post = httpx.Client.post
+    monkeypatch.setattr(
+        httpx.Client,
+        "post",
+        lambda self, url, *a, **kw: FakeSarvamCodemixResp()
+        if "api.sarvam.ai/speech-to-text" in str(url)
+        else original_post(self, url, *a, **kw),
+    )
+
+    with TestClient(app) as client:
+        headers = auth_headers(client, "ag1", "ag1-test-password")
+
+        # C001 remains fail-closed (0, 0)
+        refused = client.post(
+            "/api/voice/transcribe",
+            headers=headers,
+            files={"file": ("stream.webm", streaming_ok, "audio/webm;codecs=opus")},
+            data={"client_id": "C001", "language_code": "ta-IN"},
+        )
+        assert refused.status_code == 403
+        assert refused.json()["code"] == "voice_consent_required"
+
+        # Seeded demo voice-consented client C002 succeeds end-to-end with streaming WebM
+        accepted = client.post(
+            "/api/voice/transcribe",
+            headers=headers,
+            files={"file": ("stream.webm", streaming_ok, "audio/webm;codecs=opus")},
+            data={"client_id": "C002", "language_code": "hi-IN"},
+        )
+        assert accepted.status_code == 200
+        assert accepted.json()["review_required"] is True
+        assert accepted.json()["transcript"] == "Please मेरे account का balance बताइए"
 
 
 @pytest.mark.parametrize(

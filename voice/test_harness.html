@@ -176,8 +176,16 @@
         <h2>1. Speech-to-Text &amp; Editable Typed Fallback</h2>
         <div class="row">
           <button id="start-listen-btn" type="button">Start Listening</button>
-          <button id="stop-listen-btn" class="danger" type="button" disabled>Stop Listening</button>
+          <button id="stop-listen-btn" class="danger" type="button" disabled>Stop Listening (Keep)</button>
+          <button id="cancel-listen-btn" class="secondary" type="button" disabled>Cancel Listening (Discard)</button>
           <button id="clear-input-btn" class="secondary" type="button">Clear Input</button>
+        </div>
+        <div class="row" style="margin-top: 8px">
+          <span style="font-size: 0.85rem; color: var(--muted)">Bilingual reference presets:</span>
+          <button class="secondary bilingual-preset-btn" type="button" data-lang="ta-IN" data-phrase="எனக்கு savings account details சொல்லுங்கள்">Tamil + English</button>
+          <button class="secondary bilingual-preset-btn" type="button" data-lang="te-IN" data-phrase="నాకు savings account details చెప్పండి">Telugu + English</button>
+          <button class="secondary bilingual-preset-btn" type="button" data-lang="hi-IN" data-phrase="मुझे savings account details बताइए">Hindi + English</button>
+          <button class="secondary bilingual-preset-btn" type="button" data-lang="en-IN" data-phrase="Please मेरे account का balance बताइए">English + Hindi</button>
         </div>
         <div id="interim-box" class="interim">Live interim transcript will appear here while speaking...</div>
         <div class="answer-box" id="raw-output-card" hidden>
@@ -208,6 +216,16 @@
         <h2>2. Text-to-Speech Playback (Original Text Always Visible)</h2>
         <div class="row" style="margin-bottom: 10px">
           <button id="load-sample-btn" class="secondary" type="button">Load Sample Reply for Language</button>
+          <label for="playback-timeout-input"><strong>Watchdog (ms):</strong></label>
+          <input
+            id="playback-timeout-input"
+            type="number"
+            min="250"
+            max="120000"
+            step="500"
+            value="30000"
+            style="width: 100px; background: #0f172a; color: var(--text); padding: 8px; border: 1px solid var(--border); border-radius: 8px"
+          />
           <button id="speak-btn" type="button">Speak Response</button>
           <button id="stop-speak-btn" class="danger" type="button" disabled>Stop Playback</button>
         </div>
@@ -228,7 +246,7 @@
         </p>
         <div id="audio-caps-summary" class="status">Checking MediaRecorder capabilities...</div>
         <div class="row" style="margin-top: 10px">
-          <label for="max-duration-input"><strong>Provisional Max Duration (ms):</strong></label>
+          <label for="max-duration-input"><strong>Max (ms):</strong></label>
           <input
             id="max-duration-input"
             type="number"
@@ -236,7 +254,27 @@
             max="120000"
             step="1000"
             value="28000"
-            style="width: 120px; background: #0f172a; color: var(--text); padding: 8px; border: 1px solid var(--border); border-radius: 8px"
+            style="width: 100px; background: #0f172a; color: var(--text); padding: 8px; border: 1px solid var(--border); border-radius: 8px"
+          />
+          <label for="min-duration-input"><strong>Min (ms):</strong></label>
+          <input
+            id="min-duration-input"
+            type="number"
+            min="0"
+            max="10000"
+            step="100"
+            value="0"
+            style="width: 90px; background: #0f172a; color: var(--text); padding: 8px; border: 1px solid var(--border); border-radius: 8px"
+          />
+          <label for="timeslice-input"><strong>Timeslice (ms):</strong></label>
+          <input
+            id="timeslice-input"
+            type="number"
+            min="0"
+            max="5000"
+            step="50"
+            value="0"
+            style="width: 90px; background: #0f172a; color: var(--text); padding: 8px; border: 1px solid var(--border); border-radius: 8px"
           />
           <button id="start-record-btn" type="button">Start Audio Capture</button>
           <button id="stop-record-btn" class="secondary" type="button" disabled>Stop Capture</button>
