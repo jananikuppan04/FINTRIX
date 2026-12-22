@@ -1767,3 +1767,26 @@ test('BrowserAudioRecorder freeze-on-stop duration, duplicate cancel(), and oner
   );
   assert.equal(stalledMinMock.createdStreams[0].tracks[0].stopped, true);
 });
+
+test('listenDetailed preserves English-Hindi mixed input and keeps abort/cancel non-submitting', async () => {
+  const mixedText = 'Please मेरे account का balance बताइए';
+  const { MockSpeechRecognition } = createMockSpeechRecognitionFactory({
+    onStart(rec) {
+      rec.onstart?.();
+      rec.onresult?.({
+        results: [
+          Object.assign([{ transcript: mixedText, confidence: 0.9 }], { isFinal: true, length: 1 }),
+        ],
+      });
+      rec.onend?.();
+    },
+  });
+
+  await withMockGlobals({ SpeechRecognition: MockSpeechRecognition, navigator: {} }, async () => {
+    const res = await listenDetailed('en-IN');
+    assert.equal(res.ok, true);
+    assert.equal(res.languageTag, 'en-IN');
+    assert.equal(res.transcript, mixedText);
+    assert.equal(res.rawTranscript, mixedText);
+  });
+});

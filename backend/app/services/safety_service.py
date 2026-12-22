@@ -34,7 +34,7 @@ _PRODUCT_SELECTION_PATTERNS = (
 
 _CURRENCY_AMOUNT_PATTERN = re.compile(
     r"(?:₹|rs\.?|inr)\s*([0-9][0-9,]*(?:\.[0-9]+)?)"
-    r"|([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:rupees|rs\.?|inr|రూపాయలు|रुपये)\b",
+    r"|([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:rupees|rs\.?|inr|రూపాయలు|रुपये|ரூபாய்)\b",
     re.IGNORECASE,
 )
 _WORDED_AMOUNT_OR_PERCENT_PATTERN = re.compile(
@@ -42,6 +42,7 @@ _WORDED_AMOUNT_OR_PERCENT_PATTERN = re.compile(
     r"\b(?:hundred|thousand|lakh|lac|crore|percent|percentage)\b"
     r"|सौ|हजार|हज़ार|लाख|करोड़|प्रतिशत"
     r"|వంద|వందల|వేయి|వేల|లక్ష|లక్షల|కోటి|కోట్ల|శాతం"
+    r"|நூறு|ஆயிரம்|லட்சம்|இலட்சம்|கோடி|சதவீதம்"
     r")",
     re.IGNORECASE,
 )
@@ -51,7 +52,7 @@ _PERCENT_PATTERN = re.compile(r"\b\d+(?:\.\d+)?\s*%")
 _ISO_DATE_PATTERN = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 _DMY_DATE_PATTERN = re.compile(r"\b(\d{1,2}[/-]\d{1,2}[/-]\d{4})\b")
 _HUMAN_DATE_PATTERN = re.compile(
-    r"\b(\d{1,2}\s+(?:[A-Za-z\u0C00-\u0C7F\u0900-\u097F]+)\s+\d{4})\b",
+    r"\b(\d{1,2}\s+(?:[A-Za-z\u0B80-\u0BFF\u0C00-\u0C7F\u0900-\u097F]+)\s+\d{4})\b",
     re.IGNORECASE,
 )
 _MONTH_DAY_YEAR_PATTERN = re.compile(
@@ -67,8 +68,10 @@ _MONTH_LOOKUP: Dict[str, int] = {
     "జూలై": 7, "ఆగస్టు": 8, "సెప్టెంబర్": 9, "అక్టోబర్": 10, "నవంబర్": 11, "డిసెంబర్": 12,
     "जनवरी": 1, "फरवरी": 2, "मार्च": 3, "अप्रैल": 4, "मई": 5, "जून": 6,
     "जुलाई": 7, "अगस्त": 8, "सितंबर": 9, "अक्टूबर": 10, "नवंबर": 11, "दिसंबर": 12,
+    "ஜனவரி": 1, "பிப்ரவரி": 2, "மார்ச்": 3, "ஏப்ரல்": 4, "மே": 5, "ஜூன்": 6,
+    "ஜூலை": 7, "ஆகஸ்ட்": 8, "செப்டம்பர்": 9, "அக்டோபர்": 10, "நவம்பர்": 11, "டிசம்பர்": 12,
 }
-_INDIC_DIGIT_MAP = str.maketrans("०१२३४५६७८९౦౧౨౩౪౫౬౭౮౯", "01234567890123456789")
+_INDIC_DIGIT_MAP = str.maketrans("०१२३४५६७८९౦౧౨౩౪౫౬౭౮౯௦௧௨௩௪௫௬௭௮௯", "012345678901234567890123456789")
 
 
 class FinancialSafetyService:

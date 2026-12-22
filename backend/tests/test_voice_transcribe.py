@@ -495,6 +495,80 @@ def test_streaming_webm_unknown_size_clusters_and_real_m4_consent_flow(tmp_path:
         assert accepted.json()["review_required"] is True
         assert accepted.json()["transcript"] == "Please मेरे account का balance बताइए"
 
+        # Revoking consent fails closed immediately on subsequent ASR requests (no external Sarvam call).
+        app.state.db_repo._target.set_voice_asr_consent("AG1", "C002", False, False, source="TEST_REVOKE")
+        monkeypatch.setattr(
+            httpx.Client,
+            "post",
+            lambda self, url, *a, **kw: (_ for _ in ()).throw(AssertionError("Sarvam must not be called after revocation"))
+            if "api.sarvam.ai/speech-to-text" in str(url)
+            else original_post(self, url, *a, **kw),
+        )
+        revoked = client.post(
+            "/api/voice/transcribe",
+            headers=headers,
+            files={"file": ("stream.webm", streaming_ok, "audio/webm;codecs=opus")},
+            data={"client_id": "C002", "language_code": "ta-IN"},
+        )
+        assert revoked.status_code == 403
+        assert revoked.json()["code"] == "voice_consent_required"
+
+
+@pytest.mark.parametrize(
+    ("lang_code", "transcript"),
+    [
+        ("ta-IN", "எனக்கு savings account details சொல்லுங்கள்"),
+        ("te-IN", "నాకు savings account details చెప్పండి"),
+        ("hi-IN", "मुझे savings account details बताइए"),
+        ("en-IN", "Please मेरे account का balance बताइए"),
+    ],
+)
+def test_voice_codemix_pairs_contract_and_review_required(
+    tmp_path: Path, monkeypatch, lang_code: str, transcript: str
+) -> None:
+    """Verify all 4 code-mixed language pairs preserve review_required=True and redact logs/audits."""
+    settings = _voice_settings(tmp_path)
+    fake_m4 = VoiceConsentFakeM4()
+    app = create_app(settings=settings, db_repo=M4RepositoryAdapter(fake_m4))
+    wav = _make_wav_bytes(1.5)
+
+    class FakeCodemixResp:
+        status_code = 200
+        headers: Dict[str, str] = {}
+
+        def json(self) -> dict:
+            return {
+                "request_id": f"sarvam-{lang_code}",
+                "transcript": transcript,
+                "language_code": lang_code,
+                "language_probability": 0.92,
+            }
+
+    original_post = httpx.Client.post
+    monkeypatch.setattr(
+        httpx.Client,
+        "post",
+        lambda self, url, *a, **kw: FakeCodemixResp()
+        if "api.sarvam.ai/speech-to-text" in str(url)
+        else original_post(self, url, *a, **kw),
+    )
+
+    with TestClient(app) as client:
+        headers = auth_headers(client, "ag1", "ag1-test-password")
+        resp = client.post(
+            "/api/voice/transcribe",
+            headers=headers,
+            files={"file": ("clip.wav", wav, "audio/wav")},
+            data={"client_id": "C001", "language_code": lang_code},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["transcript"] == transcript
+        assert body["detected_language"] == lang_code
+        assert body["mode"] == "codemix"
+        assert body["review_required"] is True
+        assert transcript not in json.dumps(fake_m4.audit_calls)
+
 
 @pytest.mark.parametrize(
     ("sarvam_status", "expected_http", "expected_code"),

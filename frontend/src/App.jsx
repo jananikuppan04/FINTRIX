@@ -4,17 +4,37 @@ import {
   ApiError,
   askAssistant,
   checkHealth,
+  createClient,
   createTask,
   fetchClients,
+  fetchHistory,
+  fetchPolicies,
+  fetchSips,
   fetchTasks,
+  generateMessageDraft,
   loginAgent,
   transcribeVoiceAudio,
+  updateClient,
+  updateTask,
 } from './api/client.js';
 import { ChatPanel, LANGUAGE_OPTIONS } from './components/ChatPanel.jsx';
 import { ClientList } from './components/ClientList.jsx';
+import { ClientManagerPanel } from './components/ClientManagerPanel.jsx';
+import { FinancialRecordsPanel } from './components/FinancialRecordsPanel.jsx';
+import { HistoryPanel } from './components/HistoryPanel.jsx';
 import { BrandLockup, MoonIcon, SunIcon } from './components/Icons.jsx';
 import { LoginPanel } from './components/LoginPanel.jsx';
+import { MessageDraftPanel } from './components/MessageDraftPanel.jsx';
 import { ScheduledTasksPanel } from './components/ScheduledTasksPanel.jsx';
+
+const NAV_TABS = [
+  { id: 'assistant', label: 'Assistant' },
+  { id: 'clients', label: 'Clients' },
+  { id: 'sips', label: 'SIPs' },
+  { id: 'insurance', label: 'Insurance' },
+  { id: 'drafts', label: 'Drafts' },
+  { id: 'history', label: 'History' },
+];
 
 const SESSION_STORAGE_KEY = 'fintrix-session';
 
@@ -135,6 +155,19 @@ export default function App() {
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksError, setTasksError] = useState('');
 
+  const [activeTab, setActiveTab] = useState('assistant');
+  const [sips, setSips] = useState([]);
+  const [sipsLoading, setSipsLoading] = useState(false);
+  const [sipsError, setSipsError] = useState('');
+
+  const [policies, setPolicies] = useState([]);
+  const [policiesLoading, setPoliciesLoading] = useState(false);
+  const [policiesError, setPoliciesError] = useState('');
+
+  const [historyItems, setHistoryItems] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+
   const [language, setLanguage] = useState('en');
   const manualLanguageRef = useRef(false);
   const prevClientIdRef = useRef(null);
@@ -231,8 +264,15 @@ export default function App() {
     setSimulateNextChatError(false);
     setClients([]);
     setSelectedClientId(null);
+    setActiveTab('assistant');
     setTasks([]);
     setTasksError('');
+    setSips([]);
+    setSipsError('');
+    setPolicies([]);
+    setPoliciesError('');
+    setHistoryItems([]);
+    setHistoryError('');
     setLanguage('en');
     manualLanguageRef.current = false;
     setMessages([]);
@@ -311,6 +351,111 @@ export default function App() {
     [handleSignOut]
   );
 
+  const loadSips = useCallback(
+    async (accessToken, { isPreview = false, agentId = null } = {}) => {
+      if (!accessToken) {
+        return;
+      }
+      const versionAtStart = contextVersionRef.current;
+      setSipsLoading(true);
+      setSipsError('');
+      try {
+        const data =
+          import.meta.env.DEV && isPreview
+            ? await (await import('./dev/previewMock.js')).previewFetchSips(agentId || 'AG1')
+            : await fetchSips(accessToken);
+        if (contextVersionRef.current !== versionAtStart) {
+          return;
+        }
+        setSips(Array.isArray(data?.sip_records) ? data.sip_records : []);
+      } catch (err) {
+        if (contextVersionRef.current !== versionAtStart) {
+          return;
+        }
+        if (err instanceof ApiError && err.status === 401) {
+          handleSignOut('Your session expired. Please sign in again.');
+          return;
+        }
+        setSipsError(err?.message || 'Failed to load SIP records.');
+      } finally {
+        if (contextVersionRef.current === versionAtStart) {
+          setSipsLoading(false);
+        }
+      }
+    },
+    [handleSignOut]
+  );
+
+  const loadPolicies = useCallback(
+    async (accessToken, { isPreview = false, agentId = null } = {}) => {
+      if (!accessToken) {
+        return;
+      }
+      const versionAtStart = contextVersionRef.current;
+      setPoliciesLoading(true);
+      setPoliciesError('');
+      try {
+        const data =
+          import.meta.env.DEV && isPreview
+            ? await (await import('./dev/previewMock.js')).previewFetchPolicies(agentId || 'AG1')
+            : await fetchPolicies(accessToken);
+        if (contextVersionRef.current !== versionAtStart) {
+          return;
+        }
+        setPolicies(Array.isArray(data?.insurance_policies) ? data.insurance_policies : []);
+      } catch (err) {
+        if (contextVersionRef.current !== versionAtStart) {
+          return;
+        }
+        if (err instanceof ApiError && err.status === 401) {
+          handleSignOut('Your session expired. Please sign in again.');
+          return;
+        }
+        setPoliciesError(err?.message || 'Failed to load insurance policies.');
+      } finally {
+        if (contextVersionRef.current === versionAtStart) {
+          setPoliciesLoading(false);
+        }
+      }
+    },
+    [handleSignOut]
+  );
+
+  const loadHistory = useCallback(
+    async (accessToken, { isPreview = false, agentId = null } = {}) => {
+      if (!accessToken) {
+        return;
+      }
+      const versionAtStart = contextVersionRef.current;
+      setHistoryLoading(true);
+      setHistoryError('');
+      try {
+        const data =
+          import.meta.env.DEV && isPreview
+            ? await (await import('./dev/previewMock.js')).previewFetchHistory(agentId || 'AG1')
+            : await fetchHistory(accessToken);
+        if (contextVersionRef.current !== versionAtStart) {
+          return;
+        }
+        setHistoryItems(Array.isArray(data?.history) ? data.history : []);
+      } catch (err) {
+        if (contextVersionRef.current !== versionAtStart) {
+          return;
+        }
+        if (err instanceof ApiError && err.status === 401) {
+          handleSignOut('Your session expired. Please sign in again.');
+          return;
+        }
+        setHistoryError(err?.message || 'Failed to load activity history.');
+      } finally {
+        if (contextVersionRef.current === versionAtStart) {
+          setHistoryLoading(false);
+        }
+      }
+    },
+    [handleSignOut]
+  );
+
   const handleEnterPreview = useCallback(
     async (agentKey = 'ag1') => {
       if (!import.meta.env.DEV) {
@@ -334,14 +479,19 @@ export default function App() {
         manualLanguageRef.current = false;
         setMessages([]);
         setAskError('');
-        await loadClients(auth.access_token, { isPreview: true, agentId: auth.agent.agent_id });
+        await Promise.all([
+          loadClients(auth.access_token, { isPreview: true, agentId: auth.agent.agent_id }),
+          loadSips(auth.access_token, { isPreview: true, agentId: auth.agent.agent_id }),
+          loadPolicies(auth.access_token, { isPreview: true, agentId: auth.agent.agent_id }),
+          loadHistory(auth.access_token, { isPreview: true, agentId: auth.agent.agent_id }),
+        ]);
       } catch (err) {
         setLoginError(err?.message || 'Unable to start development preview.');
       } finally {
         setLoginLoading(false);
       }
     },
-    [loadClients]
+    [loadClients, loadSips, loadPolicies, loadHistory]
   );
 
   // Support optional ?preview=1 URL parameter exclusively in development builds.
@@ -355,7 +505,7 @@ export default function App() {
     }
   }, [handleEnterPreview]);
 
-  // Hydrate clients and scheduled tasks automatically when an active JWT session is restored on reload.
+  // Hydrate clients, financial records, and tasks when an active JWT session is restored on reload.
   useEffect(() => {
     if (!session?.accessToken || previewMode) {
       return;
@@ -366,7 +516,10 @@ export default function App() {
     }
     loadClients(session.accessToken);
     loadTasks(session.accessToken);
-  }, [session?.accessToken, previewMode, loadClients, loadTasks, handleSignOut]);
+    loadSips(session.accessToken);
+    loadPolicies(session.accessToken);
+    loadHistory(session.accessToken);
+  }, [session?.accessToken, previewMode, loadClients, loadTasks, loadSips, loadPolicies, loadHistory, handleSignOut]);
 
   // Automatically clear session if JWT expiry is reached while idle.
   useEffect(() => {
@@ -407,8 +560,15 @@ export default function App() {
       persistSession(nextSession);
       setSession(nextSession);
       setSelectedClientId(null);
+      setActiveTab('assistant');
       setTasks([]);
       setTasksError('');
+      setSips([]);
+      setSipsError('');
+      setPolicies([]);
+      setPoliciesError('');
+      setHistoryItems([]);
+      setHistoryError('');
       setLanguage('en');
       manualLanguageRef.current = false;
       setMessages([]);
@@ -476,6 +636,10 @@ export default function App() {
           response,
         },
       ]);
+      loadHistory(session.accessToken, {
+        isPreview: previewMode,
+        agentId: session.agent.agent_id,
+      });
       return true;
     } catch (err) {
       if (contextVersionRef.current !== versionAtSubmit) {
@@ -595,6 +759,10 @@ export default function App() {
         } else {
           await loadTasks(session.accessToken);
         }
+        loadHistory(session.accessToken, {
+          isPreview: previewMode,
+          agentId: session.agent.agent_id,
+        });
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -608,6 +776,134 @@ export default function App() {
             : m
         )
       );
+    }
+  }
+
+  async function handleUpdateTask(taskId, payload) {
+    if (!session?.accessToken) {
+      throw new ApiError('Authentication required.', { status: 401, code: 'unauthorized' });
+    }
+    try {
+      const updated =
+        import.meta.env.DEV && previewMode
+          ? await (await import('./dev/previewMock.js')).previewUpdateTask(
+              session.agent.agent_id,
+              taskId,
+              payload
+            )
+          : await updateTask(session.accessToken, taskId, payload);
+      setTasks((prev) => prev.map((t) => (t.task_id === taskId ? updated : t)));
+      loadHistory(session.accessToken, {
+        isPreview: previewMode,
+        agentId: session.agent.agent_id,
+      });
+      return updated;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleSignOut('Your session expired. Please sign in again.');
+      }
+      throw err;
+    }
+  }
+
+  async function handleCreateClient(payload) {
+    if (!session?.accessToken) {
+      throw new ApiError('Authentication required.', { status: 401, code: 'unauthorized' });
+    }
+    try {
+      const created =
+        import.meta.env.DEV && previewMode
+          ? await (await import('./dev/previewMock.js')).previewCreateClient(
+              session.agent.agent_id,
+              payload
+            )
+          : await createClient(session.accessToken, payload);
+      await loadClients(session.accessToken, {
+        isPreview: previewMode,
+        agentId: session.agent.agent_id,
+      });
+      setSelectedClientId(created.client_id);
+      loadHistory(session.accessToken, {
+        isPreview: previewMode,
+        agentId: session.agent.agent_id,
+      });
+      return created;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleSignOut('Your session expired. Please sign in again.');
+      }
+      throw err;
+    }
+  }
+
+  async function handleUpdateClient(clientId, payload) {
+    if (!session?.accessToken) {
+      throw new ApiError('Authentication required.', { status: 401, code: 'unauthorized' });
+    }
+    try {
+      const updated =
+        import.meta.env.DEV && previewMode
+          ? await (await import('./dev/previewMock.js')).previewUpdateClient(
+              session.agent.agent_id,
+              clientId,
+              payload
+            )
+          : await updateClient(session.accessToken, clientId, payload);
+      await loadClients(session.accessToken, {
+        isPreview: previewMode,
+        agentId: session.agent.agent_id,
+      });
+      loadHistory(session.accessToken, {
+        isPreview: previewMode,
+        agentId: session.agent.agent_id,
+      });
+      return updated;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleSignOut('Your session expired. Please sign in again.');
+      }
+      throw err;
+    }
+  }
+
+  async function handleGenerateStandaloneDraft(payload) {
+    if (!session?.accessToken) {
+      throw new ApiError('Authentication required.', { status: 401, code: 'unauthorized' });
+    }
+    try {
+      const response =
+        import.meta.env.DEV && previewMode
+          ? await (await import('./dev/previewMock.js')).previewGenerateMessageDraft(
+              session.agent.agent_id,
+              payload
+            )
+          : await generateMessageDraft(session.accessToken, payload);
+      loadHistory(session.accessToken, {
+        isPreview: previewMode,
+        agentId: session.agent.agent_id,
+      });
+      return response;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleSignOut('Your session expired. Please sign in again.');
+      }
+      throw err;
+    }
+  }
+
+  function handleSwitchTab(tabId) {
+    if (tabId !== 'assistant') {
+      cancelListening();
+      cancelRecording();
+    }
+    stopSpeaking();
+    setActiveTab(tabId);
+    if (tabId === 'sips') {
+      loadSips(session.accessToken, { isPreview: previewMode, agentId: session.agent.agent_id });
+    } else if (tabId === 'insurance') {
+      loadPolicies(session.accessToken, { isPreview: previewMode, agentId: session.agent.agent_id });
+    } else if (tabId === 'history') {
+      loadHistory(session.accessToken, { isPreview: previewMode, agentId: session.agent.agent_id });
     }
   }
 
@@ -728,6 +1024,20 @@ export default function App() {
         </div>
       </header>
 
+      <nav className="workspace-nav" aria-label="Workspace sections">
+        {NAV_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            className={`nav-tab-btn ${activeTab === tab.id ? 'active' : ''}`}
+            aria-current={activeTab === tab.id ? 'page' : undefined}
+            onClick={() => handleSwitchTab(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+
       <main className="workspace-grid">
         <div className="sidebar-stack">
           <ClientList
@@ -748,24 +1058,105 @@ export default function App() {
             isLoading={tasksLoading}
             errorMessage={tasksError}
             onRefresh={() => loadTasks(session.accessToken, { isPreview: previewMode })}
+            onUpdateTask={handleUpdateTask}
           />
         </div>
 
-        <ChatPanel
-          selectedClient={selectedClient}
-          clients={clients}
-          language={language}
-          onLanguageChange={handleLanguageChange}
-          onSubmitQuestion={handleSubmitQuestion}
-          onClarificationChoice={handleClarificationChoice}
-          onTranscribeAudio={handleTranscribeAudio}
-          onConfirmCallback={handleConfirmCallback}
-          messages={messages}
-          isSubmitting={askLoading}
-          errorMessage={askError}
-          isPreviewMode={import.meta.env.DEV && previewMode}
-          previewSamples={previewSamples}
-        />
+        <div className="main-stage">
+          {activeTab === 'assistant' && (
+            <ChatPanel
+              selectedClient={selectedClient}
+              clients={clients}
+              language={language}
+              onLanguageChange={handleLanguageChange}
+              onSubmitQuestion={handleSubmitQuestion}
+              onClarificationChoice={handleClarificationChoice}
+              onTranscribeAudio={handleTranscribeAudio}
+              onConfirmCallback={handleConfirmCallback}
+              messages={messages}
+              isSubmitting={askLoading}
+              errorMessage={askError}
+              isPreviewMode={import.meta.env.DEV && previewMode}
+              previewSamples={previewSamples}
+            />
+          )}
+
+          {activeTab === 'clients' && (
+            <ClientManagerPanel
+              clients={clients}
+              selectedClient={selectedClient}
+              onSelectClient={handleSelectClient}
+              onCreateClient={handleCreateClient}
+              onUpdateClient={handleUpdateClient}
+              onOpenAssistant={(client) => {
+                handleSelectClient(client);
+                handleSwitchTab('assistant');
+              }}
+            />
+          )}
+
+          {activeTab === 'sips' && (
+            <FinancialRecordsPanel
+              mode="sip"
+              records={sips}
+              clients={clients}
+              selectedClient={selectedClient}
+              isLoading={sipsLoading}
+              errorMessage={sipsError}
+              onRefresh={() =>
+                loadSips(session.accessToken, {
+                  isPreview: previewMode,
+                  agentId: session.agent.agent_id,
+                })
+              }
+              onSelectClient={handleSelectClient}
+              onAskAboutClient={() => handleSwitchTab('assistant')}
+            />
+          )}
+
+          {activeTab === 'insurance' && (
+            <FinancialRecordsPanel
+              mode="insurance"
+              records={policies}
+              clients={clients}
+              selectedClient={selectedClient}
+              isLoading={policiesLoading}
+              errorMessage={policiesError}
+              onRefresh={() =>
+                loadPolicies(session.accessToken, {
+                  isPreview: previewMode,
+                  agentId: session.agent.agent_id,
+                })
+              }
+              onSelectClient={handleSelectClient}
+              onAskAboutClient={() => handleSwitchTab('assistant')}
+            />
+          )}
+
+          {activeTab === 'drafts' && (
+            <MessageDraftPanel
+              clients={clients}
+              selectedClient={selectedClient}
+              language={language}
+              onSelectClient={handleSelectClient}
+              onGenerateDraft={handleGenerateStandaloneDraft}
+            />
+          )}
+
+          {activeTab === 'history' && (
+            <HistoryPanel
+              history={historyItems}
+              isLoading={historyLoading}
+              errorMessage={historyError}
+              onRefresh={() =>
+                loadHistory(session.accessToken, {
+                  isPreview: previewMode,
+                  agentId: session.agent.agent_id,
+                })
+              }
+            />
+          )}
+        </div>
       </main>
     </div>
   );

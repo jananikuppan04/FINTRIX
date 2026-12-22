@@ -1,8 +1,9 @@
 """Structured intent extraction from multilingual user questions.
 
 Preserves the shared ``parse(text, language)`` interface for English (en),
-Telugu (te), and Hindi (hi) queries using ``GeminiClient`` structured JSON
-output and the ``ParsedIntent`` contract.
+Telugu (te), Hindi (hi), and Tamil (ta) queries (including BCP-47 variants
+such as ``en-IN``, ``te-IN``, ``hi-IN``, ``ta-IN``) using ``GeminiClient``
+structured JSON output and the ``ParsedIntent`` contract.
 """
 
 from __future__ import annotations
@@ -10,10 +11,10 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from ai_engine.gemini_client import GeminiClient, GeminiClientError
-from ai_engine.schemas import ParsedIntent, SupportedLanguage
+from ai_engine.schemas import ParsedIntent, SupportedLanguage, normalize_language_code
 
 
 class IntentName(str, Enum):
@@ -48,9 +49,9 @@ Your job is ONLY to extract structured intent and entities into JSON matching th
   - "unknown": Ambiguous, incomplete, or out-of-scope queries where no clear intent can be determined.
 - client_name: Exact customer name mentioned in the query, or null if absent. Do NOT invent names.
 - town: Customer town/city/location mentioned in the query (e.g., Medchal), or null if absent. Do NOT invent towns.
-- draft_language: Only when a message draft language is explicitly requested or clearly implied for drafting ("en", "te", or "hi"), otherwise null.
+- draft_language: Only when a message draft language is explicitly requested or clearly implied for drafting ("en", "te", "hi", or "ta"), otherwise null.
 
-Supported query languages include English ("en"), Telugu ("te"), Hindi ("hi"), and mixed-language inputs (e.g., Telugu-English or Hindi-English). Preserve missing fields as null.
+Supported query languages include English ("en"), Telugu ("te"), Hindi ("hi"), Tamil ("ta"), and mixed-language inputs (e.g., Telugu-English, Hindi-English, or Tamil-English). Preserve missing fields as null.
 """
 
 
@@ -80,8 +81,15 @@ class _GeminiIntentOutput(BaseModel):
     )
     draft_language: Optional[SupportedLanguage] = Field(
         default=None,
-        description="Requested draft language ('en', 'te', 'hi'), or null.",
+        description="Requested draft language ('en', 'te', 'hi', 'ta'), or null.",
     )
+
+    @field_validator("draft_language", mode="before")
+    @classmethod
+    def _normalize_draft_lang(cls, value: Any) -> Optional[SupportedLanguage]:
+        if value is None:
+            return None
+        return normalize_language_code(value)
 
 
 def _validate_text(text: Any) -> str:
@@ -97,20 +105,10 @@ def _validate_text(text: Any) -> str:
 
 def _validate_language(language: Union[str, SupportedLanguage]) -> SupportedLanguage:
     """Validate and normalize the input language code."""
-    if isinstance(language, SupportedLanguage):
-        return language
-    if not isinstance(language, str):
-        raise IntentValidationError(
-            "Language must be one of: en, te, hi."
-        )
-    normalized = language.strip().lower()
     try:
-        return SupportedLanguage(normalized)
-    except ValueError:
-        supported = ", ".join(lang.value for lang in SupportedLanguage)
-        raise IntentValidationError(
-            f"Unsupported language {language!r}. Supported languages: {supported}."
-        ) from None
+        return normalize_language_code(language)
+    except ValueError as exc:
+        raise IntentValidationError(str(exc)) from None
 
 
 def _normalize_optional_entity(value: Optional[str]) -> Optional[str]:

@@ -102,21 +102,27 @@ def test_load_config_from_env_file_and_secret_redaction(
     fake_secret = "AIzaSyFakeSecretValueForTesting12345"
     env_file = tmp_path / ".env"
     env_file.write_text(
-        f"GEMINI_API_KEY={fake_secret}\nGEMINI_MODEL=gemini-3.5-flash-lite\n",
+        f"GEMINI_API_KEY={fake_secret}\nGEMINI_MODEL={DEFAULT_GEMINI_MODEL}\n",
         encoding="utf-8",
     )
 
     cfg = load_config(env_path=env_file)
     assert cfg.has_api_key is True
-    assert cfg.gemini_model == "gemini-3.5-flash-lite"
+    assert cfg.gemini_model == DEFAULT_GEMINI_MODEL
     assert fake_secret not in repr(cfg)
     assert fake_secret not in str(cfg)
+
+    with pytest.raises(GeminiConfigError):
+        GeminiClient(config=AIConfig(gemini_api_key=fake_secret, gemini_model="   "))
 
 
 def test_schemas_match_fintrix_contracts() -> None:
     """Pydantic schemas match documented FINTRIX contracts and supported values."""
     req = AIQueryRequest(text="What is Ravi Kumar's SIP?", language="te")
     assert req.language == SupportedLanguage.TELUGU
+
+    req_ta = AIQueryRequest(text="ரவி குமார் SIP என்ன?", language="ta-IN")
+    assert req_ta.language == SupportedLanguage.TAMIL
 
     intent = ParsedIntent(intent="get_sip_amount")
     assert intent.client_name is None
@@ -127,9 +133,9 @@ def test_schemas_match_fintrix_contracts() -> None:
         intent="draft_reminder",
         client_name="Ravi Kumar",
         town="Medchal",
-        draft_language="hi",
+        draft_language="ta-IN",
     )
-    assert full_intent.draft_language == SupportedLanguage.HINDI
+    assert full_intent.draft_language == SupportedLanguage.TAMIL
 
     for decision in ("answer", "clarify", "unavailable", "refuse", "draft", "confirm"):
         resp = AIResponse(decision=decision, reply="Verified reply.")
@@ -147,7 +153,7 @@ def test_schemas_match_fintrix_contracts() -> None:
 def _make_mock_client(
     *,
     api_key: str = "AIzaSyFakeSecretValueForTesting12345",
-    model: str = "gemini-3.5-flash-lite",
+    model: str = DEFAULT_GEMINI_MODEL,
 ) -> tuple[GeminiClient, MagicMock]:
     """Create a GeminiClient backed by a mocked google-genai SDK client."""
     sdk_mock = MagicMock()

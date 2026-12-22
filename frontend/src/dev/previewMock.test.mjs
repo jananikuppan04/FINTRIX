@@ -3,10 +3,17 @@ import assert from 'node:assert/strict';
 
 import {
   previewAskAssistant,
+  previewCreateClient,
   previewCreateTask,
   previewFetchClients,
+  previewFetchHistory,
+  previewFetchPolicies,
+  previewFetchSips,
+  previewGenerateMessageDraft,
   previewLogin,
   previewTranscribeAudio,
+  previewUpdateClient,
+  previewUpdateTask,
 } from './previewMock.js';
 
 test('previewFetchClients enforces AG1 vs AG2 client isolation', async () => {
@@ -106,4 +113,60 @@ test('previewCreateTask preserves idempotency and previewTranscribeAudio require
   const voice = await previewTranscribeAudio({ languageCode: 'ta-IN' }, { delayMs: 0 });
   assert.equal(voice.review_required, true);
   assert.equal(voice.detected_language, 'ta-IN');
+});
+
+test('preview CRUD, financial records, task update, standalone draft, and history workflows succeed', async () => {
+  const sips = await previewFetchSips('AG1', null, { delayMs: 0 });
+  assert.equal(sips.count, 2);
+
+  const policies = await previewFetchPolicies('AG1', 'C003', { delayMs: 0 });
+  assert.equal(policies.count, 1);
+
+  const created = await previewCreateClient(
+    'AG1',
+    { name: 'Kiran', town: 'Medchal', preferred_language: 'ta', messaging_consent: true },
+    { delayMs: 0 }
+  );
+  assert.equal(created.name, 'Kiran');
+
+  const updatedClient = await previewUpdateClient(
+    'AG1',
+    created.client_id,
+    { town: 'Warangal', messaging_consent: false },
+    { delayMs: 0 }
+  );
+  assert.equal(updatedClient.town, 'Warangal');
+
+  const refusedDraft = await previewGenerateMessageDraft(
+    'AG1',
+    { client_id: created.client_id, language: 'ta', topic: 'general' },
+    { delayMs: 0 }
+  );
+  assert.equal(refusedDraft.decision, 'refuse');
+  assert.equal(refusedDraft.draft, null);
+
+  const okDraft = await previewGenerateMessageDraft(
+    'AG1',
+    { client_id: 'C001', language: 'ta', topic: 'sip' },
+    { delayMs: 0 }
+  );
+  assert.equal(okDraft.decision, 'draft');
+  assert.equal(okDraft.draft.auto_sent, false);
+
+  const scheduled = await previewCreateTask(
+    'AG1',
+    { client_id: 'C001', due: '2027-02-01', note: 'Call Ravi', confirmed: true, request_id: 'req-upd' },
+    { delayMs: 0 }
+  );
+  const completedTask = await previewUpdateTask(
+    'AG1',
+    scheduled.task.task_id,
+    { status: 'completed', note: 'Done' },
+    { delayMs: 0 }
+  );
+  assert.equal(completedTask.status, 'completed');
+  assert.equal(completedTask.note, 'Done');
+
+  const history = await previewFetchHistory('AG1', { delayMs: 0 });
+  assert.ok(history.count >= 3);
 });

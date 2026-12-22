@@ -5,12 +5,18 @@ import {
   ApiError,
   askAssistant,
   checkHealth,
+  createClient,
   createTask,
   fetchClients,
+  fetchHistory,
+  fetchPolicies,
+  fetchSips,
   fetchTasks,
   generateMessageDraft,
   loginAgent,
   transcribeVoiceAudio,
+  updateClient,
+  updateTask,
 } from './client.js';
 
 function makeMockFetch(handler) {
@@ -267,5 +273,72 @@ test('transcribeVoiceAudio sends multipart FormData without JSON Content-Type an
         { fetchImpl: disabledFetch.fetchImpl, FormDataImpl: MockFormData }
       ),
     (err) => err instanceof ApiError && err.status === 503 && err.code === 'voice_provider_disabled'
+  );
+});
+
+test('createClient, updateClient, fetchSips, fetchPolicies, updateTask, and fetchHistory match M3 contracts', async () => {
+  const { fetchImpl, calls } = makeMockFetch(async (url, init) => {
+    if (url === '/api/clients' && init.method === 'POST') {
+      return jsonResponse(201, { client_id: 'C099', name: 'Suresh', town: 'Medchal' });
+    }
+    if (url === '/api/clients/C099' && init.method === 'PUT') {
+      return jsonResponse(200, { client_id: 'C099', name: 'Suresh Reddy', town: 'Warangal' });
+    }
+    if (url === '/api/sip?client_id=C001') {
+      return jsonResponse(200, { agent_id: 'AG1', count: 1, sip_records: [{ sip_id: 'SIP001' }] });
+    }
+    if (url === '/api/insurance') {
+      return jsonResponse(200, { agent_id: 'AG1', count: 1, insurance_policies: [{ policy_id: 'POL003' }] });
+    }
+    if (url === '/api/tasks/TASK-1' && init.method === 'PATCH') {
+      return jsonResponse(200, { task_id: 'TASK-1', status: 'completed', note: 'Called client' });
+    }
+    if (url === '/api/history?limit=25') {
+      return jsonResponse(200, { agent_id: 'AG1', count: 1, history: [{ audit_id: 'AUD-1' }] });
+    }
+    return jsonResponse(404, { detail: 'Unexpected URL' });
+  });
+
+  const created = await createClient(
+    'jwt-123',
+    { name: '  Suresh  ', town: 'Medchal', risk_preference: 'low', preferred_language: 'te', messaging_consent: true },
+    { fetchImpl }
+  );
+  assert.equal(created.client_id, 'C099');
+  assert.equal(JSON.parse(calls[0].init.body).name, 'Suresh');
+
+  const updated = await updateClient(
+    'jwt-123',
+    'C099',
+    { name: 'Suresh Reddy', town: 'Warangal' },
+    { fetchImpl }
+  );
+  assert.equal(updated.name, 'Suresh Reddy');
+  assert.equal(calls[1].init.method, 'PUT');
+
+  const sips = await fetchSips('jwt-123', 'C001', { fetchImpl });
+  assert.equal(sips.sip_records[0].sip_id, 'SIP001');
+
+  const policies = await fetchPolicies('jwt-123', null, { fetchImpl });
+  assert.equal(policies.insurance_policies[0].policy_id, 'POL003');
+
+  const patched = await updateTask(
+    'jwt-123',
+    'TASK-1',
+    { status: 'completed', note: 'Called client' },
+    { fetchImpl }
+  );
+  assert.equal(patched.status, 'completed');
+
+  const history = await fetchHistory('jwt-123', 25, { fetchImpl });
+  assert.equal(history.history[0].audit_id, 'AUD-1');
+
+  await assert.rejects(
+    () => createClient('jwt-123', { name: 'A', town: 'Medchal' }),
+    (err) => err instanceof ApiError && err.status === 422
+  );
+  await assert.rejects(
+    () => updateClient('jwt-123', 'C099', {}),
+    (err) => err instanceof ApiError && err.status === 422
   );
 });

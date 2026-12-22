@@ -81,11 +81,24 @@ def test_contact_consent_disabled_blocks_draft() -> None:
 
 
 def test_multilingual_refusal_messages() -> None:
-    """Refusal explanations are localized across en, te, and hi."""
-    for lang in ("en", "te", "hi"):
+    """Refusal explanations are localized across en, te, hi, and ta."""
+    seen: set[str] = set()
+    for lang in ("en", "te", "hi", "ta", "ta-IN"):
         res = evaluate_safety("unsupported_advice", language=lang)
         assert res.allowed is False
         assert res.message.strip()
+        seen.add(res.message)
+    # ta and ta-IN map to the same Tamil translation while differing from English.
+    assert len(seen) == 4
+
+    ta_guarantee = evaluate_safety(
+        "draft_message",
+        language="ta",
+        query_text="30% உத்தரவாத வருமானம் கிடைக்கும்",
+    )
+    assert ta_guarantee.allowed is False
+    assert ta_guarantee.reason_code == SafetyReasonCode.GUARANTEED_RETURN
+    assert any("\u0B80" <= ch <= "\u0BFF" for ch in ta_guarantee.message)
 
 
 def test_filter_authorised_matches_blocks_other_agents() -> None:
