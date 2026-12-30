@@ -331,3 +331,43 @@ def test_parse_propagates_gemini_failures_without_fabricating(
 
     with pytest.raises(expected_error):
         parse("What is Test User's SIP?", "en", client=client)
+
+
+def test_parse_and_date_extractor_multilingual_callback_dates() -> None:
+    """Explicit callback dates are extracted across EN/TE/HI/TA and separated from renewal dates."""
+    from ai_engine.date_parser import extract_callback_due_date
+
+    assert (
+        extract_callback_due_date(
+            "Remind me to call Fatima on January 9, 2027, regarding her insurance renewal."
+        )
+        == "2027-01-09"
+    )
+    assert (
+        extract_callback_due_date(
+            "Remind me to call Fatima on January 9, 2027 regarding her renewal on January 15, 2027."
+        )
+        == "2027-01-09"
+    )
+    assert extract_callback_due_date("9 జనవరి 2027న ఫాతిమాకు కాల్ చేయాలని గుర్తు చేయండి") == "2027-01-09"
+    assert extract_callback_due_date("9 जनवरी 2027 को फ़ातिमा को कॉल करने की याद दिलाएं") == "2027-01-09"
+    assert extract_callback_due_date("9 ஜனவரி 2027 அன்று பாத்திமாவை அழைக்க நினைவூட்டவும்") == "2027-01-09"
+    assert extract_callback_due_date("Schedule a callback for Fatima regarding renewal on 2027-01-15") is None
+
+    client, _ = _make_mock_gemini_client(
+        {
+            "intent": "create_followup",
+            "client_name": "Fatima",
+            "town": None,
+            "draft_language": None,
+            "due_date": None,
+        }
+    )
+    parsed = parse(
+        "Remind me to call Fatima on January 9, 2027, regarding her insurance renewal.",
+        "en",
+        client=client,
+    )
+    assert parsed.intent == IntentName.CREATE_FOLLOWUP.value
+    assert parsed.client_name == "Fatima"
+    assert parsed.due_date == "2027-01-09"

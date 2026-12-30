@@ -7,6 +7,7 @@ across English (en), Telugu (te), Hindi (hi), and Tamil (ta).
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Mapping, Optional, Sequence, Union
 
@@ -29,6 +30,7 @@ from ai_engine.fallback import (
 )
 from ai_engine.gemini_client import GeminiClient, GeminiClientError
 from ai_engine.safety_rules import (
+    check_unsupported_client_claim,
     evaluate_safety,
     filter_authorised_matches,
     validate_generated_output,
@@ -44,6 +46,9 @@ from ai_engine.schemas import (
 
 class ResponseValidationError(ValueError):
     """Raised when ``respond`` receives invalid intent or language inputs."""
+
+
+logger = logging.getLogger("fintrix.ai_engine.response_generator")
 
 
 _DEVANAGARI_SCRIPT_RE = re.compile(r"[\u0900-\u097F]")
@@ -164,7 +169,12 @@ def _generate_verified_draft(
             system_instruction=_DRAFT_SYSTEM_INSTRUCTION,
             temperature=0.2,
         )
-    except GeminiClientError:
+    except GeminiClientError as exc:
+        logger.warning(
+            "Draft generation failed (%s); using template fallback (draft_lang=%s)",
+            type(exc).__name__,
+            draft_language.value,
+        )
         return build_draft_response(
             evidence,
             response_language=response_language,
@@ -180,6 +190,13 @@ def _generate_verified_draft(
         client_name=evidence.client.name if evidence.client else "",
     )
     if not safety_out.allowed or not facts_ok or not lang_ok:
+        logger.warning(
+            "Draft output rejected by validation (safety_ok=%s, facts_ok=%s, lang_ok=%s, draft_lang=%s); using template fallback",
+            safety_out.allowed,
+            facts_ok,
+            lang_ok,
+            draft_language.value,
+        )
         return build_draft_response(
             evidence,
             response_language=response_language,
@@ -271,7 +288,7 @@ def respond(
     ):
         return build_unavailable_response(evidence, parsed_intent.intent, resp_lang)
 
-    # Step 4: Client-aware safety checks (risk preference & contact consent).
+    # Step 4: Client-aware safety checks (risk preference, contact consent, & unsupported claims).
     matched_client = evidence.client
     assert matched_client is not None
     post_safety = evaluate_safety(
@@ -286,6 +303,32 @@ def respond(
             decision=ResponseDecision.REFUSE,
             reply=post_safety.message,
             evidence=[],
+            draft=None,
+        )
+
+    claim_amounts: list[int | float] = [
+        *[s.amount_inr for s in matched_client.sips if s.amount_inr is not None],
+        *[p.premium_inr for p in matched_client.policies if p.premium_inr is not None],
+    ]
+    claim_dates: list[str] = [
+        *[s.next_due for s in matched_client.sips if s.next_due],
+        *[p.renewal_date for p in matched_client.policies if p.renewal_date],
+    ]
+    summary_answer = build_answer_response("get_client_summary", evidence, resp_lang)
+    claim_check = check_unsupported_client_claim(
+        query_text,
+        client_name=matched_client.name,
+        allowed_amounts=claim_amounts,
+        allowed_dates=claim_dates,
+        verified_summary=summary_answer.reply,
+        intent_name=parsed_intent.intent,
+        language=resp_lang,
+    )
+    if not claim_check.allowed:
+        return AIResponse(
+            decision=ResponseDecision.REFUSE,
+            reply=claim_check.message,
+            evidence=list(evidence.evidence_refs),
             draft=None,
         )
 

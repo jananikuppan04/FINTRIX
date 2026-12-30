@@ -21,6 +21,7 @@ class AskRequest(BaseModel):
 
     text: str = Field(..., min_length=1, max_length=1000)
     language: str = Field(default="en", min_length=2, max_length=16)
+    input_language: Optional[str] = Field(default=None, max_length=16)
     selected_client_id: Optional[str] = Field(default=None, max_length=32)
     draft_language: Optional[str] = Field(default=None, max_length=16)
 
@@ -36,6 +37,14 @@ class AskRequest(BaseModel):
     @classmethod
     def normalize_language(cls, value: str) -> str:
         return value.strip().lower()
+
+    @field_validator("input_language")
+    @classmethod
+    def normalize_input_language(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip().lower()
+        return cleaned or None
 
 
 class ClarificationOption(BaseModel):

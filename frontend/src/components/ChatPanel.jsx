@@ -34,8 +34,12 @@ const DECISION_META = {
 export function ChatPanel({
   selectedClient,
   clients = [],
-  language,
-  onLanguageChange,
+  inputLanguage = 'auto',
+  responseLanguage = 'auto',
+  draftLanguage = 'auto',
+  onInputLanguageChange,
+  onResponseLanguageChange,
+  onDraftLanguageChange,
   onSubmitQuestion,
   onClarificationChoice,
   onTranscribeAudio,
@@ -61,10 +65,17 @@ export function ChatPanel({
   const [rawTranscriptNote, setRawTranscriptNote] = useState('');
   const [mixedSuggestion, setMixedSuggestion] = useState(null);
   const [confirmingMessageId, setConfirmingMessageId] = useState(null);
+  const [manualCallbackDates, setManualCallbackDates] = useState({});
   const voiceContextRef = useRef(0);
 
-  const activeLangMeta =
-    LANGUAGE_OPTIONS.find((opt) => opt.code === language) || LANGUAGE_OPTIONS[0];
+  const effectiveMicLanguage =
+    inputLanguage !== 'auto'
+      ? inputLanguage
+      : responseLanguage !== 'auto'
+        ? responseLanguage
+        : 'en';
+  const activeInputLangMeta =
+    LANGUAGE_OPTIONS.find((opt) => opt.code === effectiveMicLanguage) || LANGUAGE_OPTIONS[0];
 
   useEffect(() => {
     let active = true;
@@ -115,15 +126,19 @@ export function ChatPanel({
     setCopiedDraftId(null);
   }, [selectedClient?.client_id]);
 
-  // Reset voice UI state when language changes.
+  // Reset voice UI state when input language changes.
   useEffect(() => {
     voiceContextRef.current += 1;
-    setSpeakingMessageId(null);
     setIsListening(false);
     setIsRecordingAudio(false);
     setIsTranscribingAudio(false);
     setInterimText('');
-  }, [language]);
+  }, [inputLanguage]);
+
+  // Stop speech synthesis when response/draft language changes.
+  useEffect(() => {
+    setSpeakingMessageId(null);
+  }, [responseLanguage, draftLanguage]);
 
   async function handleStartMic() {
     if (isListening || isRecordingAudio || isTranscribingAudio || isSubmitting) {
@@ -136,7 +151,7 @@ export function ChatPanel({
     setMixedSuggestion(null);
     setIsListening(true);
 
-    const result = await listenDetailed(language, {
+    const result = await listenDetailed(effectiveMicLanguage, {
       interimResults: true,
       maxAlternatives: 5,
       preferMixedScriptAlternative: true,
@@ -223,7 +238,10 @@ export function ChatPanel({
     setIsTranscribingAudio(true);
 
     try {
-      const bcp47 = normalizeLanguageTag(language) || 'unknown';
+      const bcp47 =
+        inputLanguage !== 'auto'
+          ? normalizeLanguageTag(inputLanguage) || 'unknown'
+          : 'unknown';
       const sttResponse = await onTranscribeAudio({
         blob: capture.blob,
         fileName: capture.fileName,
@@ -266,13 +284,15 @@ export function ChatPanel({
     }
   }
 
-  async function handleSpeakText(messageId, textToSpeak) {
+  async function handleSpeakText(messageId, textToSpeak, targetLanguage) {
     if (!textToSpeak) {
       return;
     }
+    const resolvedTtsLang =
+      targetLanguage && targetLanguage !== 'auto' ? targetLanguage : 'en';
     setVoiceNotice('');
     setSpeakingMessageId(messageId);
-    const result = await speakDetailed(textToSpeak, language);
+    const result = await speakDetailed(textToSpeak, resolvedTtsLang);
     setSpeakingMessageId((current) => (current === messageId ? null : current));
     if (!result.completed && !result.stopped) {
       setVoiceNotice(
@@ -301,13 +321,13 @@ export function ChatPanel({
     }
   }
 
-  async function handleConfirmTaskClick(messageId, callbackPreview) {
+  async function handleConfirmTaskClick(messageId, callbackPreview, overrideDue = null) {
     if (!onConfirmCallback) {
       return;
     }
     setConfirmingMessageId(messageId);
     try {
-      await onConfirmCallback(messageId, callbackPreview);
+      await onConfirmCallback(messageId, callbackPreview, overrideDue);
     } finally {
       setConfirmingMessageId(null);
     }
@@ -321,7 +341,9 @@ export function ChatPanel({
     }
     const succeeded = await onSubmitQuestion({
       text: trimmed,
-      language,
+      inputLanguage,
+      responseLanguage,
+      draftLanguage,
       clientId: selectedClient?.client_id ?? null,
     });
     if (succeeded) {
@@ -340,7 +362,9 @@ export function ChatPanel({
   const secureContextDiagnostic =
     voiceCaps?.secureContextDiagnostic || audioCaps?.secureContextDiagnostic || null;
   const codeMixNeedsClient = !isPreviewMode && !selectedClient?.client_id;
-  const ttsLangCaps = voiceCaps?.languages?.[language] || null;
+  const activeResponseTtsLang =
+    responseLanguage !== 'auto' ? responseLanguage : effectiveMicLanguage;
+  const ttsLangCaps = voiceCaps?.languages?.[activeResponseTtsLang] || null;
   const ttsLangHint =
     voiceCaps && !voiceCaps.ttsSupported
       ? 'Speech playback unsupported in this browser — responses stay visible'
@@ -356,14 +380,14 @@ export function ChatPanel({
             <h2>Ask Financial Assistant</h2>
             {selectedClient && (
               <span className="context-pill">
-                Active: {selectedClient.name} ({selectedClient.town})
+                Active: {selectedClient.name} ({selectedClient.town || '—'})
               </span>
             )}
           </div>
           {selectedClient ? (
             <p className="muted-copy small">
               Client ID: <code>{selectedClient.client_id}</code> · Risk:{' '}
-              {selectedClient.risk_preference} · Preferred Lang: {selectedClient.preferred_language}
+              {selectedClient.risk_preference} · Client Preferred Lang: {selectedClient.preferred_language}
             </p>
           ) : (
             <p className="muted-copy small">
@@ -372,27 +396,66 @@ export function ChatPanel({
           )}
         </div>
 
-        <div className="language-control">
-          <label htmlFor="chat-language-select">Response Language</label>
-          <select
-            id="chat-language-select"
-            value={language}
-            onChange={(e) => onLanguageChange(e.target.value)}
-            disabled={isSubmitting}
-          >
-            {LANGUAGE_OPTIONS.map((opt) => (
-              <option key={opt.code} value={opt.code}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+        <div className="response-header-actions">
+          <div className="language-control">
+            <label htmlFor="chat-input-language-select">Input / Mic Language</label>
+            <select
+              id="chat-input-language-select"
+              value={inputLanguage}
+              onChange={(e) => onInputLanguageChange?.(e.target.value)}
+              disabled={isSubmitting || isListening || isRecordingAudio}
+            >
+              <option value="auto">Auto (Detect / {effectiveMicLanguage.toUpperCase()})</option>
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="language-control">
+            <label htmlFor="chat-language-select">Response Language</label>
+            <select
+              id="chat-language-select"
+              value={responseLanguage}
+              onChange={(e) => onResponseLanguageChange?.(e.target.value)}
+              disabled={isSubmitting}
+            >
+              <option value="auto">Auto (Match Input)</option>
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="language-control">
+            <label htmlFor="chat-draft-language-select">Draft Language</label>
+            <select
+              id="chat-draft-language-select"
+              value={draftLanguage}
+              onChange={(e) => onDraftLanguageChange?.(e.target.value)}
+              disabled={isSubmitting}
+            >
+              <option value="auto">Auto (Prompt / Reply)</option>
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </header>
 
       {/* Prominent Voice Section + Editable Input */}
       <div className="voice-stage-card">
         <div className="voice-stage-header">
-          <span className="section-eyebrow">Voice Section</span>
+          <span className="section-eyebrow">
+            Voice Section · Mic: {activeInputLangMeta.shortLabel} ({effectiveMicLanguage}-IN)
+          </span>
           <span className="muted-copy small">
             {secureContextDiagnostic
               ? secureContextDiagnostic
@@ -410,7 +473,7 @@ export function ChatPanel({
                 className="saffron-mic-btn"
                 disabled={sttDisabled}
                 onClick={handleStartMic}
-                aria-label={`Tap to speak in ${activeLangMeta.label}`}
+                aria-label={`Tap to speak in ${activeInputLangMeta.label}`}
                 title={
                   secureContextDiagnostic
                     ? secureContextDiagnostic
@@ -434,7 +497,7 @@ export function ChatPanel({
           </div>
 
           <div className="mic-caption">
-            {isListening ? 'LISTENING… TAP TO STOP' : activeLangMeta.speakHint}
+            {isListening ? 'LISTENING… TAP TO STOP' : activeInputLangMeta.speakHint}
           </div>
 
           {onTranscribeAudio && (audioCaps ? audioCaps.supported : true) && (
@@ -613,7 +676,9 @@ export function ChatPanel({
                 <div className="bubble-meta">
                   <span>Agent Question</span>
                   <span>
-                    Lang: {item.language}
+                    {item.inputLanguage && item.inputLanguage !== 'auto'
+                      ? `In: ${item.inputLanguage} · Out: ${item.responseLanguage || item.language}`
+                      : `Lang: ${item.responseLanguage || item.language}`}
                     {item.clientLabel ? ` · ${item.clientLabel}` : ''}
                   </span>
                 </div>
@@ -630,9 +695,16 @@ export function ChatPanel({
                       </span>
                     </span>
                     <div className="response-header-actions">
-                      {item.response.fallback_used && (
+                      {item.response.fallback_used ? (
                         <span className="fallback-badge">Fallback Template Mode</span>
-                      )}
+                      ) : item.response.reduced_functionality ? (
+                        <span
+                          className="fallback-badge"
+                          title="Intent parsing used deterministic fallback; AI draft was generated by Gemini."
+                        >
+                          Reduced Functionality · AI Draft
+                        </span>
+                      ) : null}
                       {isSpeakingThis ? (
                         <button
                           type="button"
@@ -646,8 +718,14 @@ export function ChatPanel({
                           type="button"
                           className="voice-inline-btn"
                           disabled={voiceCaps ? !voiceCaps.ttsSupported : false}
-                          onClick={() => handleSpeakText(item.id, item.response.reply)}
-                          title="Listen to response"
+                          onClick={() =>
+                            handleSpeakText(
+                              item.id,
+                              item.response.reply,
+                              item.responseLanguage || item.language
+                            )
+                          }
+                          title={`Listen to response (${item.responseLanguage || item.language})`}
                         >
                           <VolumeIcon size={15} />
                           <span>Listen</span>
@@ -681,7 +759,9 @@ export function ChatPanel({
                               onClick={() =>
                                 onClarificationChoice({
                                   originalQuestion: item.question,
-                                  language: item.language,
+                                  inputLanguage: item.inputLanguage,
+                                  responseLanguage: item.responseLanguage || item.language,
+                                  draftLanguage: item.draftLanguage,
                                   option,
                                 })
                               }
@@ -718,7 +798,17 @@ export function ChatPanel({
                             type="button"
                             className="voice-inline-btn"
                             disabled={voiceCaps ? !voiceCaps.ttsSupported : false}
-                            onClick={() => handleSpeakText(draftId, item.response.draft.message)}
+                            onClick={() =>
+                              handleSpeakText(
+                                draftId,
+                                item.response.draft.message,
+                                item.response.draft.language ||
+                                  item.draftLanguage ||
+                                  item.responseLanguage ||
+                                  item.language
+                              )
+                            }
+                            title={`Listen to draft (${item.response.draft.language})`}
                           >
                             <VolumeIcon size={15} />
                             <span>Listen Draft</span>
@@ -728,42 +818,72 @@ export function ChatPanel({
                     </div>
                   )}
 
-                  {item.response.callback_preview && (
-                    <div className="preview-box confirm-preview">
-                      <div className="preview-header">
-                        <strong>Callback Preview</strong>
-                        <span className="preview-tag">
-                          Due {item.response.callback_preview.due || 'unscheduled'}
-                        </span>
-                      </div>
-                      <p className="preview-text">{item.response.callback_preview.note}</p>
-                      {item.callbackStatus ? (
-                        <div className="callback-confirmed-badge">✓ {item.callbackStatus}</div>
-                      ) : (
-                        onConfirmCallback && (
-                          <div className="clarify-actions">
-                            <button
-                              type="button"
-                              className="primary-btn"
-                              disabled={confirmingMessageId === item.id}
-                              onClick={() =>
-                                handleConfirmTaskClick(item.id, item.response.callback_preview)
-                              }
-                            >
-                              {confirmingMessageId === item.id
-                                ? 'Scheduling...'
-                                : 'Confirm & Schedule Callback'}
-                            </button>
-                          </div>
-                        )
-                      )}
-                      {item.callbackError && (
-                        <div className="alert error" role="alert">
-                          {item.callbackError}
+                  {item.response.callback_preview && (() => {
+                    const previewDue = item.response.callback_preview.due;
+                    const chosenDue = manualCallbackDates[item.id] || '';
+                    const effectiveDue = previewDue || chosenDue;
+                    const hasValidDue = /^\d{4}-\d{2}-\d{2}$/.test(effectiveDue);
+                    const todayIso = new Date().toISOString().slice(0, 10);
+                    return (
+                      <div className="preview-box confirm-preview">
+                        <div className="preview-header">
+                          <strong>Callback Preview</strong>
+                          <span className="preview-tag">
+                            {previewDue ? `Due ${previewDue}` : 'Due date required'}
+                          </span>
                         </div>
-                      )}
-                    </div>
-                  )}
+                        <p className="preview-text">{item.response.callback_preview.note}</p>
+                        {!previewDue && !item.callbackStatus && (
+                          <div className="field-group">
+                            <label className="field-label" htmlFor={`cb-date-${item.id}`}>
+                              Select Callback Date (required before scheduling)
+                            </label>
+                            <input
+                              id={`cb-date-${item.id}`}
+                              type="date"
+                              min={todayIso}
+                              value={chosenDue}
+                              onChange={(e) =>
+                                setManualCallbackDates((prev) => ({
+                                  ...prev,
+                                  [item.id]: e.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+                        )}
+                        {item.callbackStatus ? (
+                          <div className="callback-confirmed-badge">✓ {item.callbackStatus}</div>
+                        ) : (
+                          onConfirmCallback && (
+                            <div className="clarify-actions">
+                              <button
+                                type="button"
+                                className="primary-btn"
+                                disabled={confirmingMessageId === item.id || !hasValidDue}
+                                onClick={() =>
+                                  handleConfirmTaskClick(
+                                    item.id,
+                                    item.response.callback_preview,
+                                    effectiveDue
+                                  )
+                                }
+                              >
+                                {confirmingMessageId === item.id
+                                  ? 'Scheduling...'
+                                  : 'Confirm & Schedule Callback'}
+                              </button>
+                            </div>
+                          )
+                        )}
+                        {item.callbackError && (
+                          <div className="alert error" role="alert">
+                            {item.callbackError}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
             </article>

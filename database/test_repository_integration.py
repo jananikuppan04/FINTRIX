@@ -338,3 +338,30 @@ def test_m4_production_env_skips_demo_seeding_and_consent_ordering_matches_reads
     assert dev_repo.get_client_consent("AG1", "C001")["voice_recording_consent"] is False
     assert dev_repo.get_client_consent("AG1", "C002")["voice_recording_consent"] is True
     assert dev_repo.get_client_consent("AG1", "C002")["third_party_asr_consent"] is True
+
+
+def test_m4_hindi_tamil_telugu_name_and_town_matching(tmp_path: Path, monkeypatch) -> None:
+    """Hindi (मेदचल), Telugu (మెడ్చల్), and Tamil (மேட்சல் / ஃபாத்திமா) resolve authorised clients cleanly."""
+    monkeypatch.setenv("APP_ENV", "development")
+    repo = get_repository(tmp_path / "multilingual_lookup.db")
+
+    for name, town in (
+        ("रवि कुमार", "मेदचल"),
+        ("रवि कुमार", "मेडचल"),
+        ("రవి కుమార్", "మెడ్చల్"),
+        ("ரவி குமார்", "மேட்சல்"),
+    ):
+        matches = repo.find_clients("AG1", name=name, town=town)
+        assert len(matches) == 1
+        assert matches[0]["client_id"] == "C001"
+        assert matches[0]["sip_records"][0]["amount_inr"] == 5000
+
+    for fatima_name in ("फ़ातिमा", "ఫాతిమా", "ஃபாத்திமா", "பாத்திமா"):
+        matches = repo.find_clients("AG1", name=fatima_name)
+        assert len(matches) == 1
+        assert matches[0]["client_id"] == "C003"
+
+    # Tamil/Hindi/Telugu search for AG2's Anita must remain hidden from AG1.
+    for anita_name in ("अनिता", "అనిత", "அனிதா"):
+        assert repo.find_clients("AG1", name=anita_name) == []
+        assert len(repo.find_clients("AG2", name=anita_name)) == 1

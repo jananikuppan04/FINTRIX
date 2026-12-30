@@ -126,6 +126,20 @@ function buildDeterministicTaskRequestId(agentId, clientId, due, note) {
   return `ui-cb-${cleanAgent}-${cleanClient}-${due}-${hex}`;
 }
 
+function detectLanguageFromText(text) {
+  const value = String(text || '');
+  if (/[\u0B80-\u0BFF]/.test(value)) {
+    return 'ta';
+  }
+  if (/[\u0C00-\u0C7F]/.test(value)) {
+    return 'te';
+  }
+  if (/[\u0900-\u097F]/.test(value)) {
+    return 'hi';
+  }
+  return null;
+}
+
 function readInitialTheme() {
   try {
     const saved = typeof window !== 'undefined' ? window.localStorage?.getItem('fintrix-theme') : null;
@@ -168,9 +182,9 @@ export default function App() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
 
-  const [language, setLanguage] = useState('en');
-  const manualLanguageRef = useRef(false);
-  const prevClientIdRef = useRef(null);
+  const [inputLanguage, setInputLanguage] = useState('auto');
+  const [responseLanguage, setResponseLanguage] = useState('auto');
+  const [draftLanguage, setDraftLanguage] = useState('auto');
 
   const [messages, setMessages] = useState([]);
   const [askLoading, setAskLoading] = useState(false);
@@ -219,33 +233,20 @@ export default function App() {
     [clients, selectedClientId]
   );
 
-  // Reset to English when an active client selection is cleared, and sync
-  // preferred language unless the agent manually selected a language.
-  useEffect(() => {
-    const nextClientId = selectedClient?.client_id ?? null;
-    const prevClientId = prevClientIdRef.current;
-    prevClientIdRef.current = nextClientId;
-
-    if (nextClientId === null) {
-      if (prevClientId !== null) {
-        setLanguage('en');
-        manualLanguageRef.current = false;
-      }
-      return;
-    }
-
-    if (!manualLanguageRef.current) {
-      const preferred = selectedClient?.preferred_language;
-      setLanguage(preferred && ['en', 'te', 'hi', 'ta'].includes(preferred) ? preferred : 'en');
-    }
-  }, [selectedClient?.client_id]);
-
-  function handleLanguageChange(nextLanguage) {
+  function handleInputLanguageChange(nextLanguage) {
     cancelListening();
-    stopSpeaking();
     cancelRecording();
-    manualLanguageRef.current = true;
-    setLanguage(nextLanguage);
+    setInputLanguage(nextLanguage);
+  }
+
+  function handleResponseLanguageChange(nextLanguage) {
+    stopSpeaking();
+    setResponseLanguage(nextLanguage);
+  }
+
+  function handleDraftLanguageChange(nextLanguage) {
+    stopSpeaking();
+    setDraftLanguage(nextLanguage);
   }
 
   function handleToggleTheme() {
@@ -273,8 +274,9 @@ export default function App() {
     setPoliciesError('');
     setHistoryItems([]);
     setHistoryError('');
-    setLanguage('en');
-    manualLanguageRef.current = false;
+    setInputLanguage('auto');
+    setResponseLanguage('auto');
+    setDraftLanguage('auto');
     setMessages([]);
     setClientsError('');
     setAskError('');
@@ -475,8 +477,9 @@ export default function App() {
           agent: auth.agent,
         });
         setSelectedClientId(null);
-        setLanguage('en');
-        manualLanguageRef.current = false;
+        setInputLanguage('auto');
+        setResponseLanguage('auto');
+        setDraftLanguage('auto');
         setMessages([]);
         setAskError('');
         await Promise.all([
@@ -569,8 +572,9 @@ export default function App() {
       setPoliciesError('');
       setHistoryItems([]);
       setHistoryError('');
-      setLanguage('en');
-      manualLanguageRef.current = false;
+      setInputLanguage('auto');
+      setResponseLanguage('auto');
+      setDraftLanguage('auto');
       setMessages([]);
       setAskError('');
     } catch (err) {
@@ -595,13 +599,30 @@ export default function App() {
     setAskLoading(false);
   }
 
-  async function submitQuestionToBackend({ text, language: queryLang, clientId, clientLabel }) {
+  async function submitQuestionToBackend({
+    text,
+    inputLanguage: reqInputLang,
+    responseLanguage: reqRespLang,
+    draftLanguage: reqDraftLang,
+    clientId,
+    clientLabel,
+  }) {
     if (!session?.accessToken) {
       return false;
     }
     const versionAtSubmit = contextVersionRef.current;
     setAskLoading(true);
     setAskError('');
+
+    const detectedScriptLang = detectLanguageFromText(text);
+    const effectiveInputLang =
+      reqInputLang && reqInputLang !== 'auto' ? reqInputLang : detectedScriptLang;
+    const effectiveResponseLang =
+      reqRespLang && reqRespLang !== 'auto'
+        ? reqRespLang
+        : effectiveInputLang || 'en';
+    const effectiveDraftLang =
+      reqDraftLang && reqDraftLang !== 'auto' ? reqDraftLang : null;
 
     try {
       let response;
@@ -613,14 +634,21 @@ export default function App() {
         }
         response = await previewAskAssistant(
           session.agent.agent_id,
-          { text, language: queryLang, selected_client_id: clientId },
+          {
+            text,
+            language: effectiveResponseLang,
+            selected_client_id: clientId,
+            draft_language: effectiveDraftLang,
+          },
           { simulateError: shouldError }
         );
       } else {
         response = await askAssistant(session.accessToken, {
           text,
-          language: queryLang,
+          language: effectiveResponseLang,
+          input_language: effectiveInputLang || undefined,
           selected_client_id: clientId,
+          draft_language: effectiveDraftLang,
         });
       }
       if (contextVersionRef.current !== versionAtSubmit) {
@@ -631,7 +659,10 @@ export default function App() {
         {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           question: text,
-          language: queryLang,
+          language: effectiveResponseLang,
+          responseLanguage: effectiveResponseLang,
+          inputLanguage: effectiveInputLang || 'auto',
+          draftLanguage: effectiveDraftLang,
           clientLabel,
           response,
         },
@@ -658,17 +689,31 @@ export default function App() {
     }
   }
 
-  async function handleSubmitQuestion({ text, language: queryLang, clientId }) {
-    const label = selectedClient ? `${selectedClient.name} (${selectedClient.town})` : null;
+  async function handleSubmitQuestion({
+    text,
+    inputLanguage: reqInputLang,
+    responseLanguage: reqRespLang,
+    draftLanguage: reqDraftLang,
+    clientId,
+  }) {
+    const label = selectedClient ? `${selectedClient.name} (${selectedClient.town || '—'})` : null;
     return submitQuestionToBackend({
       text,
-      language: queryLang,
+      inputLanguage: reqInputLang ?? inputLanguage,
+      responseLanguage: reqRespLang ?? responseLanguage,
+      draftLanguage: reqDraftLang ?? draftLanguage,
       clientId,
       clientLabel: label,
     });
   }
 
-  async function handleClarificationChoice({ originalQuestion, language: queryLang, option }) {
+  async function handleClarificationChoice({
+    originalQuestion,
+    inputLanguage: reqInputLang,
+    responseLanguage: reqRespLang,
+    draftLanguage: reqDraftLang,
+    option,
+  }) {
     cancelListening();
     stopSpeaking();
     cancelRecording();
@@ -676,10 +721,14 @@ export default function App() {
     setSelectedClientId(option.client_id);
     setMessages([]);
     setAskError('');
-    const expandedQuestion = `${originalQuestion} (${option.town})`;
+    const expandedQuestion = option.town
+      ? `${originalQuestion} (${option.town})`
+      : originalQuestion;
     await submitQuestionToBackend({
       text: expandedQuestion,
-      language: queryLang,
+      inputLanguage: reqInputLang ?? inputLanguage,
+      responseLanguage: reqRespLang ?? responseLanguage,
+      draftLanguage: reqDraftLang ?? draftLanguage,
       clientId: option.client_id,
       clientLabel: option.label,
     });
@@ -710,11 +759,21 @@ export default function App() {
     }
   }
 
-  async function handleConfirmCallback(messageId, callbackPreview) {
+  async function handleConfirmCallback(messageId, callbackPreview, overrideDue = null) {
     if (!session?.accessToken || !callbackPreview) {
       return;
     }
-    const due = callbackPreview.due || '2027-01-09';
+    const due = String(overrideDue || callbackPreview.due || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? { ...m, callbackError: 'A specific callback date (YYYY-MM-DD) is required before scheduling.' }
+            : m
+        )
+      );
+      return;
+    }
     const requestId = buildDeterministicTaskRequestId(
       session.agent.agent_id,
       callbackPreview.client_id,
@@ -980,15 +1039,24 @@ export default function App() {
         </div>
 
         <div className="topbar-right">
-          <div className="header-lang-pills" role="group" aria-label="Language selector">
+          <div className="header-lang-pills" role="group" aria-label="Response language selector">
+            <button
+              type="button"
+              className={`lang-pill-btn ${responseLanguage === 'auto' ? 'active' : ''}`}
+              aria-pressed={responseLanguage === 'auto'}
+              disabled={askLoading}
+              onClick={() => handleResponseLanguageChange('auto')}
+            >
+              Auto
+            </button>
             {LANGUAGE_OPTIONS.map((opt) => (
               <button
                 key={opt.code}
                 type="button"
-                className={`lang-pill-btn ${language === opt.code ? 'active' : ''}`}
-                aria-pressed={language === opt.code}
+                className={`lang-pill-btn ${responseLanguage === opt.code ? 'active' : ''}`}
+                aria-pressed={responseLanguage === opt.code}
                 disabled={askLoading}
-                onClick={() => handleLanguageChange(opt.code)}
+                onClick={() => handleResponseLanguageChange(opt.code)}
               >
                 {opt.shortLabel}
               </button>
@@ -1067,8 +1135,12 @@ export default function App() {
             <ChatPanel
               selectedClient={selectedClient}
               clients={clients}
-              language={language}
-              onLanguageChange={handleLanguageChange}
+              inputLanguage={inputLanguage}
+              responseLanguage={responseLanguage}
+              draftLanguage={draftLanguage}
+              onInputLanguageChange={handleInputLanguageChange}
+              onResponseLanguageChange={handleResponseLanguageChange}
+              onDraftLanguageChange={handleDraftLanguageChange}
               onSubmitQuestion={handleSubmitQuestion}
               onClarificationChoice={handleClarificationChoice}
               onTranscribeAudio={handleTranscribeAudio}
@@ -1137,7 +1209,7 @@ export default function App() {
             <MessageDraftPanel
               clients={clients}
               selectedClient={selectedClient}
-              language={language}
+              language={draftLanguage !== 'auto' ? draftLanguage : (responseLanguage !== 'auto' ? responseLanguage : 'en')}
               onSelectClient={handleSelectClient}
               onGenerateDraft={handleGenerateStandaloneDraft}
             />

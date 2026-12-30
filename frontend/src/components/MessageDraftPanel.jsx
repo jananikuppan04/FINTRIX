@@ -215,7 +215,11 @@ export function MessageDraftPanel({
               <DecisionIcon decision={result.decision} />
               <span>{String(result.decision || 'draft').toUpperCase()}</span>
             </span>
-            {result.fallback_used && <span className="meta-pill">Deterministic Fallback</span>}
+            {result.fallback_used ? (
+              <span className="meta-pill">Deterministic Fallback</span>
+            ) : result.reduced_functionality ? (
+              <span className="meta-pill">Reduced Functionality</span>
+            ) : null}
           </div>
 
           <p className="response-reply">{result.reply}</p>

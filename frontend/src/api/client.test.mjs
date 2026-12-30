@@ -342,3 +342,50 @@ test('createClient, updateClient, fetchSips, fetchPolicies, updateTask, and fetc
     (err) => err instanceof ApiError && err.status === 422
   );
 });
+
+test('askAssistant forwards independent input_language and draft_language and maps AbortError timeouts', async () => {
+  const { fetchImpl, calls } = makeMockFetch(async () =>
+    jsonResponse(200, {
+      decision: 'draft',
+      reply: 'Prepared draft.',
+      evidence: ['SIP001.amount_inr'],
+      draft: { client_id: 'C001', client_name: 'Ravi Kumar', language: 'hi', message: 'Draft', auto_sent: false },
+    })
+  );
+
+  await askAssistant(
+    'jwt-123',
+    {
+      text: 'ரவி குமார் மெட்சல் நினைவூட்டல்',
+      language: 'en',
+      input_language: 'ta',
+      draft_language: 'hi',
+      selected_client_id: 'C001',
+    },
+    { fetchImpl }
+  );
+
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    text: 'ரவி குமார் மெட்சல் நினைவூட்டல்',
+    language: 'en',
+    selected_client_id: 'C001',
+    input_language: 'ta',
+    draft_language: 'hi',
+  });
+
+  await assert.rejects(
+    () =>
+      askAssistant(
+        'jwt-123',
+        { text: 'Ravi Kumar Medchal SIP', language: 'en' },
+        {
+          fetchImpl: async () => {
+            const err = new Error('The operation was aborted.');
+            err.name = 'AbortError';
+            throw err;
+          },
+        }
+      ),
+    (err) => err instanceof ApiError && err.status === 504 && err.code === 'request_timeout'
+  );
+});

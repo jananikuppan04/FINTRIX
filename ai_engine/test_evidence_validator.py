@@ -163,6 +163,36 @@ def test_verify_response_against_evidence_catches_hallucinations() -> None:
     assert verify_response_against_evidence(
         "Hello Ravi Kumar, your ₹5,000 SIP is due on Jan 10, 2027.", ev
     ) is True
+    # Common non-numeric Indic words ("లక్ష్యాలను" = goals, "सौम्य" = gentle) must not false-positive,
+    # while standalone worded amounts ("లక్ష రూపాయలు", "पांच सौ रुपये") must still be rejected.
+    assert verify_response_against_evidence(
+        "నమస్కారం Ravi Kumar గారు, మీ ₹5,000 SIP తేదీ 10 జనవరి 2027. మీ ఆర్థిక లక్ష్యాలను సాధించండి.",
+        ev,
+    ) is True
+    assert verify_response_against_evidence(
+        "नमस्ते Ravi Kumar जी, ₹5,000 SIP के लिए सौम्य स्मरण, तिथि 10 जनवरी 2027।",
+        ev,
+    ) is True
+    assert verify_response_against_evidence(
+        "నమస్కారం Ravi Kumar గారు, మీ లక్ష రూపాయలు SIP తేదీ 10 జనవరి 2027.",
+        ev,
+    ) is False
+    assert verify_response_against_evidence(
+        "नमस्ते Ravi Kumar जी, पांच सौ रुपये का स्मरण।",
+        ev,
+    ) is False
+    assert verify_response_against_evidence(
+        "నమస్కారం Ravi Kumar గారు, మీ SIP 9999 రూపాయలు మరియు రెండు లక్షలు పొందండి.",
+        ev,
+    ) is False
+    assert verify_response_against_evidence(
+        "नमस्ते Ravi Kumar जी, लाखों रुपये और ₹9,999 का लाभ।",
+        ev,
+    ) is False
+    assert verify_response_against_evidence(
+        "வணக்கம் Ravi Kumar, உங்கள் SIP 9999 ரூபாய் மற்றும் 15 சதவிகிதம்.",
+        ev,
+    ) is False
 
 
 def test_fractional_paise_rupee_amounts_validated_without_truncation() -> None:

@@ -62,6 +62,8 @@ async function parseResponseBody(response) {
   }
 }
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 45000;
+
 async function requestJson(
   path,
   {
@@ -71,6 +73,7 @@ async function requestJson(
     formData = undefined,
     baseUrl = DEFAULT_BASE_URL,
     fetchImpl = fetch,
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
   } = {}
 ) {
   const headers = {
@@ -91,17 +94,38 @@ async function requestJson(
   }
 
   let response;
+  const controller =
+    typeof AbortController === 'function' && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? new AbortController()
+      : null;
+  const timerId = controller
+    ? setTimeout(() => controller.abort(), timeoutMs)
+    : null;
   try {
-    response = await fetchImpl(buildUrl(path, baseUrl), {
+    const fetchInit = {
       method,
       headers,
       body: requestBody,
-    });
+    };
+    if (controller) {
+      fetchInit.signal = controller.signal;
+    }
+    response = await fetchImpl(buildUrl(path, baseUrl), fetchInit);
   } catch (cause) {
+    if (cause?.name === 'AbortError') {
+      throw new ApiError(
+        'The request timed out waiting for the FINTRIX backend server. Please try again.',
+        { status: 504, code: 'request_timeout', cause }
+      );
+    }
     throw new ApiError(
       'Unable to reach the FINTRIX backend server. Please verify the API service is running.',
       { status: 0, code: 'network_error', cause }
     );
+  } finally {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+    }
   }
 
   let payload = null;
@@ -326,7 +350,10 @@ export async function askAssistant(token, payload, options = {}) {
     language: String(payload?.language || 'en').trim().toLowerCase(),
     selected_client_id: payload?.selected_client_id ?? null,
   };
-  if (payload?.draft_language) {
+  if (payload?.input_language && payload.input_language !== 'auto') {
+    requestBody.input_language = String(payload.input_language).trim().toLowerCase();
+  }
+  if (payload?.draft_language && payload.draft_language !== 'auto') {
     requestBody.draft_language = String(payload.draft_language).trim().toLowerCase();
   }
 

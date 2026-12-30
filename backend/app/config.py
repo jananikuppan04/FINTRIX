@@ -17,7 +17,7 @@ REPO_ROOT = BACKEND_DIR.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from ai_engine.config import DEFAULT_GEMINI_MODEL  # noqa: E402
+from ai_engine.config import DEFAULT_GEMINI_MODEL, DEFAULT_TIMEOUT_SECONDS  # noqa: E402
 
 # Load backend/.env first if present, then root .env without overriding real env vars.
 load_dotenv(BACKEND_DIR / ".env", override=False)
@@ -62,7 +62,7 @@ class Settings:
 
     gemini_api_key: str = ""
     gemini_model: str = DEFAULT_GEMINI_MODEL
-    gemini_timeout_seconds: float = 10.0
+    gemini_timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
 
     # Sarvam Saaras v4 Voice Transcription (disabled by default until approved & configured)
     sarvam_enabled: bool = False
@@ -135,6 +135,16 @@ class Settings:
                     raise RuntimeError("SARVAM_BASE_URL must use HTTPS in production.")
 
 
+def _parse_positive_float(value: str | None, default: float) -> float:
+    if not value:
+        return default
+    try:
+        parsed = float(value.strip())
+    except ValueError:
+        return default
+    return parsed if parsed > 0 else default
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     """Load settings from environment variables."""
@@ -175,7 +185,9 @@ def get_settings() -> Settings:
             if (raw_model := os.getenv("GEMINI_MODEL", "").strip())
             else DEFAULT_GEMINI_MODEL
         ),
-        gemini_timeout_seconds=float(os.getenv("GEMINI_TIMEOUT_SECONDS", "10.0")),
+        gemini_timeout_seconds=_parse_positive_float(
+            os.getenv("GEMINI_TIMEOUT_SECONDS"), DEFAULT_TIMEOUT_SECONDS
+        ),
         sarvam_enabled=_parse_bool(os.getenv("SARVAM_ENABLED"), default=False),
         sarvam_api_key=os.getenv("SARVAM_API_KEY", "").strip(),
         sarvam_base_url=os.getenv("SARVAM_BASE_URL", "https://api.sarvam.ai").strip().rstrip("/") or "https://api.sarvam.ai",
