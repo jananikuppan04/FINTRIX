@@ -5,6 +5,8 @@
  *   - GET   /api/health
  *   - POST  /api/login
  *   - GET   /api/clients
+ *   - POST  /api/clients
+ *   - PUT   /api/clients/{client_id}
  *   - GET   /api/sip
  *   - GET   /api/insurance
  *   - POST  /api/ask
@@ -211,6 +213,97 @@ export async function fetchClients(token, options = {}) {
 }
 
 /**
+ * Create a new client assigned to the authenticated agent (`POST /api/clients`).
+ *
+ * @param {string} token
+ * @param {{ name: string, town: string, risk_preference?: string, preferred_language?: string, messaging_consent?: boolean }} payload
+ */
+export async function createClient(token, payload, options = {}) {
+  if (!token) {
+    throw new ApiError('Authentication required.', { status: 401, code: 'unauthorized' });
+  }
+  const cleanName = String(payload?.name || '').trim();
+  const cleanTown = String(payload?.town || '').trim();
+  if (cleanName.length < 2 || cleanTown.length < 2) {
+    throw new ApiError('Client name and town must each be at least 2 characters.', {
+      status: 422,
+      code: 'validation_error',
+    });
+  }
+  return requestJson('/api/clients', {
+    method: 'POST',
+    token,
+    body: {
+      name: cleanName,
+      town: cleanTown,
+      risk_preference: payload?.risk_preference || 'low',
+      preferred_language: payload?.preferred_language || 'en',
+      messaging_consent:
+        payload?.messaging_consent === undefined ? true : Boolean(payload.messaging_consent),
+    },
+    ...options,
+  });
+}
+
+/**
+ * Update profile fields on an assigned client (`PUT /api/clients/{client_id}`).
+ *
+ * @param {string} token
+ * @param {string} clientId
+ * @param {{ name?: string, town?: string, risk_preference?: string, preferred_language?: string, messaging_consent?: boolean }} payload
+ */
+export async function updateClient(token, clientId, payload, options = {}) {
+  if (!token) {
+    throw new ApiError('Authentication required.', { status: 401, code: 'unauthorized' });
+  }
+  if (!clientId) {
+    throw new ApiError('Client ID is required.', { status: 422, code: 'validation_error' });
+  }
+  const body = {};
+  if (payload?.name !== undefined) {
+    const cleanName = String(payload.name || '').trim();
+    if (cleanName.length < 2) {
+      throw new ApiError('Client name must be at least 2 characters.', {
+        status: 422,
+        code: 'validation_error',
+      });
+    }
+    body.name = cleanName;
+  }
+  if (payload?.town !== undefined) {
+    const cleanTown = String(payload.town || '').trim();
+    if (cleanTown.length < 2) {
+      throw new ApiError('Town must be at least 2 characters.', {
+        status: 422,
+        code: 'validation_error',
+      });
+    }
+    body.town = cleanTown;
+  }
+  if (payload?.risk_preference !== undefined) {
+    body.risk_preference = payload.risk_preference;
+  }
+  if (payload?.preferred_language !== undefined) {
+    body.preferred_language = String(payload.preferred_language).trim().toLowerCase();
+  }
+  if (payload?.messaging_consent !== undefined) {
+    body.messaging_consent = Boolean(payload.messaging_consent);
+  }
+  if (Object.keys(body).length === 0) {
+    throw new ApiError('At least one field must be provided to update.', {
+      status: 422,
+      code: 'validation_error',
+    });
+  }
+  return requestJson(`/api/clients/${encodeURIComponent(clientId)}`, {
+    method: 'PUT',
+    token,
+    body,
+    ...options,
+  });
+}
+
+/**
  * Submit a typed question to the FINTRIX AI assistant (`POST /api/ask`).
  *
  * @param {string} token
@@ -280,7 +373,7 @@ export async function generateMessageDraft(token, payload, options = {}) {
     body: {
       client_id: payload.client_id,
       language: String(payload.language || 'en').trim().toLowerCase(),
-      topic: payload.topic || 'sip',
+      topic: payload.topic || 'general',
       custom_note: payload.custom_note ?? null,
     },
     ...options,

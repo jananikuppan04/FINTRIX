@@ -190,7 +190,7 @@ return respond(
 
 - **Environment variables (`.env` at repository root):**
   - `GEMINI_API_KEY=` (server-only secret, excluded by `.gitignore`)
-  - `GEMINI_MODEL=gemini-3.5-flash-lite`
+  - `GEMINI_MODEL=gemini-2.5-flash`
 - **Dependencies (`ai_engine/requirements.txt`):**
   - `google-genai`, `python-dotenv`, `pydantic`, `pytest`
 - **Run all mocked AI unit tests (no Gemini quota used):**

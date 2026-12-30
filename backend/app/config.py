@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import sys
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -13,6 +14,10 @@ from dotenv import load_dotenv
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = BACKEND_DIR.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from ai_engine.config import DEFAULT_GEMINI_MODEL  # noqa: E402
 
 # Load backend/.env first if present, then root .env without overriding real env vars.
 load_dotenv(BACKEND_DIR / ".env", override=False)
@@ -56,7 +61,7 @@ class Settings:
     database_path: str = str(REPO_ROOT / "database" / "fintrix.db")
 
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = DEFAULT_GEMINI_MODEL
     gemini_timeout_seconds: float = 10.0
 
     # Sarvam Saaras v4 Voice Transcription (disabled by default until approved & configured)
@@ -100,6 +105,11 @@ class Settings:
 
     def validate_startup(self) -> None:
         """Fail closed when mandatory production security configuration is missing or weak."""
+        cleaned_model = (self.gemini_model or "").strip()
+        if not cleaned_model or any(ch.isspace() for ch in cleaned_model):
+            raise RuntimeError(
+                "GEMINI_MODEL must be a non-empty valid Gemini model identifier without whitespace."
+            )
         if self.sarvam_max_duration_seconds <= 0 or self.sarvam_max_duration_seconds > 30.0:
             raise RuntimeError(
                 "SARVAM_MAX_DURATION_SECONDS must be between 1 and 30 seconds for synchronous REST."
@@ -160,7 +170,11 @@ def get_settings() -> Settings:
         allowed_origins=_parse_origins(os.getenv("ALLOWED_ORIGINS")),
         database_path=db_path,
         gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
-        gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash",
+        gemini_model=(
+            raw_model
+            if (raw_model := os.getenv("GEMINI_MODEL", "").strip())
+            else DEFAULT_GEMINI_MODEL
+        ),
         gemini_timeout_seconds=float(os.getenv("GEMINI_TIMEOUT_SECONDS", "10.0")),
         sarvam_enabled=_parse_bool(os.getenv("SARVAM_ENABLED"), default=False),
         sarvam_api_key=os.getenv("SARVAM_API_KEY", "").strip(),

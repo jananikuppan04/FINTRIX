@@ -19,6 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ai_engine import gemini_client as m1_gemini_client
+from ai_engine.config import DEFAULT_GEMINI_MODEL
 from app.config import Settings
 from app.integrations.m1_ai import AIRawResponse, M1ModuleAdapter, ParsedIntent
 from app.main import create_app
@@ -32,7 +33,7 @@ def _make_settings(tmp_path: Path, name: str = "real_m1_m4.db", *, api_key: str 
         jwt_secret_key="R" * 48,
         database_path=str(tmp_path / name),
         gemini_api_key=api_key,
-        gemini_model="gemini-3.5-flash-lite",
+        gemini_model=DEFAULT_GEMINI_MODEL,
         sarvam_enabled=False,
         demo_ag1_password="ag1-real-password",
         demo_ag2_password="ag2-real-password",
@@ -464,7 +465,7 @@ def test_20_monetary_precision_preserved_end_to_end(
         jwt_secret_key="P" * 48,
         database_path=str(db_file),
         gemini_api_key="AIzaTestPrecisionKey123",
-        gemini_model="gemini-3.5-flash-lite",
+        gemini_model=DEFAULT_GEMINI_MODEL,
         demo_ag1_password="ag1-real-password",
     )
     app = create_app(settings=settings)
@@ -655,3 +656,77 @@ def test_phase3_fixes_semantic_duplicate_callbacks_timestamps_and_telugu_draft_g
         task_ids = {r.json()["task"]["task_id"] for r in responses}
         assert len(task_ids) == 1
         assert client.get("/api/tasks", headers=ag1).json()["count"] == before + 3
+
+
+def test_tamil_end_to_end_and_shared_model_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify M1-M3 Tamil ask/draft flow (no English fallback) and shared Gemini model default."""
+    assert Settings().gemini_model == DEFAULT_GEMINI_MODEL == "gemini-2.5-flash"
+    with pytest.raises(RuntimeError, match="GEMINI_MODEL"):
+        Settings(gemini_model="bad model").validate_startup()
+
+    def handler(_model: str, contents: str, _config: Any) -> Any:
+        if "Target language: Tamil" in contents:
+            return "வணக்கம் Ravi Kumar, உங்கள் ₹5,000 SIP தவணை 10 ஜனவரி 2027 அன்று உள்ளது."
+        if "உத்தரவாத" in contents:
+            return {
+                "intent": "unsupported_advice",
+                "client_name": None,
+                "town": None,
+                "draft_language": None,
+            }
+        return {
+            "intent": "get_sip_details",
+            "client_name": "Ravi Kumar",
+            "town": "Medchal",
+            "draft_language": None,
+        }
+
+    calls = _install_fake_genai(monkeypatch, handler)
+    app = create_app(settings=_make_settings(tmp_path, "tamil_m1_m3.db"))
+
+    with TestClient(app) as client:
+        ag1 = auth_headers(client, "ag1", "ag1-real-password")
+
+        for req_lang in ("ta", "ta-IN"):
+            ask_resp = client.post(
+                "/api/ask",
+                headers=ag1,
+                json={"text": "மேட்சல் ரவி குமார் SIP விவரம் என்ன?", "language": req_lang},
+            )
+            assert ask_resp.status_code == 200
+            body = ask_resp.json()
+            assert body["decision"] == "answer"
+            assert body["fallback_used"] is False
+            assert body["reduced_functionality"] is False
+            assert "₹5,000" in body["reply"]
+            assert "10 ஜனவரி 2027" in body["reply"]
+            assert any("\u0B80" <= ch <= "\u0BFF" for ch in body["reply"])
+            assert "SIP001.amount_inr" in body["evidence"]
+
+        draft_resp = client.post(
+            "/api/messages/draft",
+            headers=ag1,
+            json={"client_id": "C001", "language": "ta", "topic": "sip"},
+        )
+        assert draft_resp.status_code == 200
+        draft_body = draft_resp.json()
+        assert draft_body["decision"] == "draft"
+        assert draft_body["fallback_used"] is False
+        assert draft_body["draft"]["language"] == "ta"
+        assert draft_body["draft"]["auto_sent"] is False
+        assert "₹5,000" in draft_body["draft"]["message"]
+        assert any("\u0B80" <= ch <= "\u0BFF" for ch in draft_body["draft"]["message"])
+
+        refuse_resp = client.post(
+            "/api/ask",
+            headers=ag1,
+            json={"text": "30% உத்தரவாத வருமானம் தரும் திட்டம் சொல்லுங்கள்", "language": "ta"},
+        )
+        assert refuse_resp.status_code == 200
+        assert refuse_resp.json()["decision"] == "refuse"
+        assert refuse_resp.json()["draft"] is None
+
+        assert calls
+        assert all(call["model"] == DEFAULT_GEMINI_MODEL for call in calls)

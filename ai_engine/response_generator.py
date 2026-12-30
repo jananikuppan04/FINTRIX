@@ -2,7 +2,7 @@
 
 Preserves the shared ``respond(intent, matches, language)`` interface
 for generating verified replies and draft messages (without automatic delivery)
-across English (en), Telugu (te), and Hindi (hi).
+across English (en), Telugu (te), Hindi (hi), and Tamil (ta).
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ from ai_engine.schemas import (
     ParsedIntent,
     ResponseDecision,
     SupportedLanguage,
+    normalize_language_code,
 )
 
 
@@ -47,6 +48,7 @@ class ResponseValidationError(ValueError):
 
 _DEVANAGARI_SCRIPT_RE = re.compile(r"[\u0900-\u097F]")
 _TELUGU_SCRIPT_RE = re.compile(r"[\u0C00-\u0C7F]")
+_TAMIL_SCRIPT_RE = re.compile(r"[\u0B80-\u0BFF]")
 
 _DRAFT_SYSTEM_INSTRUCTION = """You are drafting a polite, concise client reminder message for a financial agent using FINTRIX.
 
@@ -56,9 +58,10 @@ Strict rules:
 - Do NOT promise or imply guaranteed returns or recommend financial products.
 - Do NOT claim the message has already been sent.
 - Write ONLY the message body strictly in the requested target language script.
-- When the target language is Telugu (te), write the entire greeting, body, and closing in natural Telugu script (e.g., "నమస్కారం" or "ప్రియమైన"). NEVER use Hindi/Devanagari script or words such as "प्रिय" or "नमस्ते". Keep standard English financial terms/IDs (e.g., SIP, POL003, FINTRIX), client names, numbers, and dates accurate.
-- When the target language is Hindi (hi), write strictly in Devanagari script and NEVER mix Telugu script.
-- When the target language is English (en), write strictly in English and NEVER mix Devanagari or Telugu script.
+- When the target language is Telugu (te), write the entire greeting, body, and closing in natural Telugu script (e.g., "నమస్కారం" or "ప్రియమైన"). NEVER use Hindi/Devanagari or Tamil script. Keep standard English financial terms/IDs (e.g., SIP, POL003, FINTRIX), client names, numbers, and dates accurate.
+- When the target language is Hindi (hi), write strictly in Devanagari script and NEVER mix Telugu or Tamil script.
+- When the target language is Tamil (ta), write strictly in Tamil script (e.g., "வணக்கம்") and NEVER mix Telugu or Devanagari script.
+- When the target language is English (en), write strictly in English and NEVER mix Devanagari, Telugu, or Tamil script.
 """
 
 
@@ -74,27 +77,22 @@ def _is_draft_language_valid(
         cleaned = cleaned.replace(client_name, " ")
     has_devanagari = bool(_DEVANAGARI_SCRIPT_RE.search(cleaned))
     has_telugu = bool(_TELUGU_SCRIPT_RE.search(cleaned))
+    has_tamil = bool(_TAMIL_SCRIPT_RE.search(cleaned))
 
     if draft_language == SupportedLanguage.TELUGU:
-        return has_telugu and not has_devanagari
+        return has_telugu and not has_devanagari and not has_tamil
     if draft_language == SupportedLanguage.HINDI:
-        return has_devanagari and not has_telugu
-    return not has_devanagari and not has_telugu
+        return has_devanagari and not has_telugu and not has_tamil
+    if draft_language == SupportedLanguage.TAMIL:
+        return has_tamil and not has_telugu and not has_devanagari
+    return not has_devanagari and not has_telugu and not has_tamil
 
 
 def _validate_language(language: Union[str, SupportedLanguage]) -> SupportedLanguage:
-    if isinstance(language, SupportedLanguage):
-        return language
-    if not isinstance(language, str):
-        raise ResponseValidationError("Language must be one of: en, te, hi.")
-    normalized = language.strip().lower()
     try:
-        return SupportedLanguage(normalized)
-    except ValueError:
-        supported = ", ".join(lang.value for lang in SupportedLanguage)
-        raise ResponseValidationError(
-            f"Unsupported language {language!r}. Supported languages: {supported}."
-        ) from None
+        return normalize_language_code(language)
+    except ValueError as exc:
+        raise ResponseValidationError(str(exc)) from None
 
 
 def _normalize_intent(intent: Union[ParsedIntent, Mapping[str, Any]]) -> ParsedIntent:
@@ -136,11 +134,12 @@ def _build_draft_prompt(
                 f"Policy renewal date: {format_date_localized(pol.renewal_date, draft_lang)} ({pol.renewal_date})"
             )
 
-    lang_names = {"en": "English", "te": "Telugu", "hi": "Hindi"}
+    lang_names = {"en": "English", "te": "Telugu", "hi": "Hindi", "ta": "Tamil"}
     script_notes = {
         "en": "Write in natural English only.",
-        "te": "Write strictly in Telugu script (e.g., 'నమస్కారం' or 'ప్రియమైన'); do NOT include any Hindi/Devanagari words like 'प्रिय' or 'नमस्ते'.",
-        "hi": "Write strictly in Hindi Devanagari script (e.g., 'नमस्ते' or 'प्रिय'); do NOT include any Telugu script.",
+        "te": "Write strictly in Telugu script (e.g., 'నమస్కారం' or 'ప్రియమైన'); do NOT include any Hindi/Devanagari or Tamil script.",
+        "hi": "Write strictly in Hindi Devanagari script (e.g., 'नमस्ते' or 'प्रिय'); do NOT include any Telugu or Tamil script.",
+        "ta": "Write strictly in Tamil script (e.g., 'வணக்கம்'); do NOT include any Telugu or Devanagari script.",
     }
     return (
         f"Target language: {lang_names[draft_lang.value]} ({draft_lang.value})\n"
@@ -192,6 +191,7 @@ def _generate_verified_draft(
         "en": f"Prepared a draft message for {evidence.client.name} in {draft_language.value.upper()} for your review. Nothing has been sent.",  # type: ignore[union-attr]
         "te": f"{evidence.client.name} కోసం {draft_language.value.upper()} భాషలో సందేశ డ్రాఫ్ట్ సిద్ధం చేయబడింది. ఇంకా ఏదీ పంపబడలేదు.",  # type: ignore[union-attr]
         "hi": f"{evidence.client.name} के लिए {draft_language.value.upper()} भाषा में संदेश ड्राफ्ट तैयार किया गया है। अभी कुछ भी नहीं भेजा गया है।",  # type: ignore[union-attr]
+        "ta": f"{evidence.client.name} க்காக {draft_language.value.upper()} மொழியில் செய்தி வரைவு தயாரிக்கப்பட்டுள்ளது. இன்னும் எதுவும் அனுப்பப்படவில்லை.",  # type: ignore[union-attr]
     }
     return AIResponse(
         decision=ResponseDecision.DRAFT,

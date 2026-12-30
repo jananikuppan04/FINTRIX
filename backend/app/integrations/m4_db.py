@@ -10,6 +10,7 @@ dict hydration of `sip_records` and `insurance_policies`) without changing M3 se
 from __future__ import annotations
 
 import importlib
+import inspect
 import os
 import sqlite3
 import sys
@@ -1181,7 +1182,11 @@ def load_m4_repository(settings: Settings) -> M4DatabaseProtocol:
                 saved_env[env_key] = os.environ.get(env_key)
                 os.environ[env_key] = getattr(settings, attr)
         try:
-            repo = m4_mod.get_repository(settings.database_path)
+            get_repo_params = inspect.signature(m4_mod.get_repository).parameters
+            if "app_env" in get_repo_params:
+                repo = m4_mod.get_repository(settings.database_path, app_env=settings.app_env)
+            else:
+                repo = m4_mod.get_repository(settings.database_path)
         finally:
             if is_test:
                 for env_key, prev_val in saved_env.items():

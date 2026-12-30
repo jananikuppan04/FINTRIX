@@ -9,6 +9,12 @@ import { VOICE_ERROR_CODES, VoiceError } from './errors.js';
 import { normalizeLanguageTag } from './languages.js';
 
 /**
+ * Default watchdog timeout for SpeechSynthesis playback when a browser never fires
+ * `onend` or `onerror`. Callers can override via `options.playbackTimeoutMs`.
+ */
+export const DEFAULT_PLAYBACK_TIMEOUT_MS = 30000;
+
+/**
  * @param {typeof globalThis} [env]
  * @returns {SpeechSynthesis | null}
  */
@@ -161,14 +167,23 @@ export class BrowserTextToSpeech {
    * @param {number} [options.pitch]
    * @param {number} [options.volume]
    * @param {number} [options.voiceLookupTimeoutMs]
+   * @param {number | null | false} [options.playbackTimeoutMs]
    * @param {(state: 'speaking' | 'stopped' | 'unavailable' | 'error') => void} [options.onStateChange]
    * @param {(error: VoiceError) => void} [options.onUnavailable]
    * @param {(error: VoiceError) => void} [options.onError]
-   * @returns {Promise<{possible: boolean, completed: boolean, stopped: boolean, languageTag: string | null, voiceName: string | null, voiceLang: string | null, keepTextVisible: true, error: VoiceError | null}>}
+   * @returns {Promise<{possible: boolean, completed: boolean, stopped: boolean, timedOut: boolean, languageTag: string | null, voiceName: string | null, voiceLang: string | null, keepTextVisible: true, error: VoiceError | null}>}
    */
   async speakDetailed(text, language, options = {}) {
     const cleanText = typeof text === 'string' ? text.trim() : '';
     const languageTag = normalizeLanguageTag(language);
+    const playbackTimeoutMs =
+      options.playbackTimeoutMs === null || options.playbackTimeoutMs === false
+        ? null
+        : typeof options.playbackTimeoutMs === 'number' &&
+            Number.isFinite(options.playbackTimeoutMs) &&
+            options.playbackTimeoutMs >= 0
+          ? options.playbackTimeoutMs
+          : DEFAULT_PLAYBACK_TIMEOUT_MS;
 
     if (!languageTag) {
       const error = new VoiceError(
@@ -181,6 +196,7 @@ export class BrowserTextToSpeech {
         possible: false,
         completed: false,
         stopped: false,
+        timedOut: false,
         languageTag: null,
         voiceName: null,
         voiceLang: null,
@@ -198,6 +214,7 @@ export class BrowserTextToSpeech {
         possible: false,
         completed: false,
         stopped: false,
+        timedOut: false,
         languageTag,
         voiceName: null,
         voiceLang: null,
@@ -220,6 +237,7 @@ export class BrowserTextToSpeech {
         possible: false,
         completed: false,
         stopped: false,
+        timedOut: false,
         languageTag,
         voiceName: null,
         voiceLang: null,
@@ -246,6 +264,7 @@ export class BrowserTextToSpeech {
         possible: false,
         completed: false,
         stopped: false,
+        timedOut: false,
         languageTag,
         voiceName: null,
         voiceLang: null,
@@ -265,22 +284,32 @@ export class BrowserTextToSpeech {
       const playback = {
         utterance,
         stoppedByUser: false,
+        timedOut: false,
         settled: false,
+        watchdogTimerId: null,
         resolvePlayback: null,
       };
       this.activePlayback = playback;
 
-      const settle = (result) => {
-        if (playback.settled) {
-          return;
+      const cleanupPlayback = () => {
+        if (playback.watchdogTimerId !== null) {
+          clearTimeout(playback.watchdogTimerId);
+          playback.watchdogTimerId = null;
         }
-        playback.settled = true;
         utterance.onstart = null;
         utterance.onend = null;
         utterance.onerror = null;
         if (this.activePlayback === playback) {
           this.activePlayback = null;
         }
+      };
+
+      const settle = (result) => {
+        if (playback.settled) {
+          return;
+        }
+        playback.settled = true;
+        cleanupPlayback();
         resolve(result);
       };
 
@@ -290,6 +319,7 @@ export class BrowserTextToSpeech {
           possible: true,
           completed: false,
           stopped: true,
+          timedOut: false,
           languageTag,
           voiceName: selectedVoice.name || null,
           voiceLang: selectedVoice.lang || languageTag,
@@ -305,11 +335,15 @@ export class BrowserTextToSpeech {
       };
 
       utterance.onend = () => {
+        if (playback.settled) {
+          return;
+        }
         options.onStateChange?.('stopped');
         settle({
           possible: true,
           completed: true,
           stopped: false,
+          timedOut: false,
           languageTag,
           voiceName: selectedVoice.name || null,
           voiceLang: selectedVoice.lang || languageTag,
@@ -319,6 +353,9 @@ export class BrowserTextToSpeech {
       };
 
       utterance.onerror = (event) => {
+        if (playback.settled) {
+          return;
+        }
         const nativeError = event?.error || 'unknown';
         if (playback.stoppedByUser || nativeError === 'interrupted' || nativeError === 'canceled') {
           playback.resolvePlayback();
@@ -335,6 +372,7 @@ export class BrowserTextToSpeech {
           possible: false,
           completed: false,
           stopped: false,
+          timedOut: false,
           languageTag,
           voiceName: selectedVoice.name || null,
           voiceLang: selectedVoice.lang || languageTag,
@@ -346,6 +384,42 @@ export class BrowserTextToSpeech {
       try {
         if (synth.speaking || synth.pending) {
           synth.cancel();
+        }
+        if (playbackTimeoutMs !== null) {
+          playback.watchdogTimerId = setTimeout(() => {
+            playback.watchdogTimerId = null;
+            if (playback.settled) {
+              return;
+            }
+            playback.timedOut = true;
+            playback.settled = true;
+            cleanupPlayback();
+            try {
+              if (synth.speaking || synth.pending) {
+                synth.cancel();
+              }
+            } catch {
+              // Ignore browser cancel errors during watchdog cleanup.
+            }
+            const error = new VoiceError(
+              VOICE_ERROR_CODES.SYNTHESIS_ERROR,
+              'Speech playback timed out before completion. The text response remains visible.',
+              { languageTag, nativeError: 'playback-timeout' }
+            );
+            options.onStateChange?.('error');
+            options.onError?.(error);
+            resolve({
+              possible: false,
+              completed: false,
+              stopped: false,
+              timedOut: true,
+              languageTag,
+              voiceName: selectedVoice.name || null,
+              voiceLang: selectedVoice.lang || languageTag,
+              keepTextVisible: true,
+              error,
+            });
+          }, playbackTimeoutMs);
         }
         options.onStateChange?.('speaking');
         synth.speak(utterance);
@@ -361,6 +435,7 @@ export class BrowserTextToSpeech {
           possible: false,
           completed: false,
           stopped: false,
+          timedOut: false,
           languageTag,
           voiceName: selectedVoice.name || null,
           voiceLang: selectedVoice.lang || languageTag,

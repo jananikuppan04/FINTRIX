@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 
 REPO_ROOT: Path = Path(__file__).resolve().parent.parent
 DEFAULT_ENV_PATH: Path = REPO_ROOT / ".env"
-DEFAULT_GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+DEFAULT_GEMINI_MODEL: str = "gemini-2.5-flash"
 DEFAULT_TIMEOUT_SECONDS: float = 30.0
 
 
@@ -49,6 +49,15 @@ class AIConfig:
                 "GEMINI_API_KEY is not configured. Set it in the root .env file."
             )
         return self.gemini_api_key.strip()  # type: ignore[union-attr]
+
+    def require_model(self) -> str:
+        """Validate and return the configured Gemini model identifier."""
+        cleaned = (self.gemini_model or "").strip()
+        if not cleaned or any(ch.isspace() for ch in cleaned):
+            raise ConfigurationError(
+                "GEMINI_MODEL is missing or invalid. Set a valid Gemini model identifier (e.g. gemini-2.5-flash)."
+            )
+        return cleaned
 
     def __str__(self) -> str:
         key_status = "configured" if self.has_api_key else "missing"

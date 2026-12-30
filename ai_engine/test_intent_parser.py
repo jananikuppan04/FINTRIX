@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 import pytest
 from google.genai import errors
 
-from ai_engine.config import AIConfig
+from ai_engine.config import AIConfig, DEFAULT_GEMINI_MODEL
 from ai_engine.gemini_client import (
     GeminiAuthError,
     GeminiClient,
@@ -51,7 +51,7 @@ def _make_mock_gemini_client(
 
     cfg = AIConfig(
         gemini_api_key="AIzaSyFakeSyntheticTestKey000000",
-        gemini_model="gemini-3.5-flash-lite",
+        gemini_model=DEFAULT_GEMINI_MODEL,
     )
     return GeminiClient(config=cfg, client=sdk_mock), sdk_mock
 
@@ -125,6 +125,30 @@ def test_parse_hindi_sip_query() -> None:
     assert result.client_name == "Sita Verma"
     assert result.town == "Warangal"
     assert result.draft_language is None
+
+
+@pytest.mark.parametrize("lang_tag", ["ta", "ta-IN"])
+def test_parse_tamil_sip_query(lang_tag: str) -> None:
+    """Tamil SIP queries with ta or ta-IN normalize cleanly without falling back to English."""
+    client, _ = _make_mock_gemini_client(
+        {
+            "intent": "get_sip_details",
+            "client_name": "ரவி குமார்",
+            "town": "மேட்சல்",
+            "draft_language": "ta-IN",
+        }
+    )
+
+    result = parse(
+        "மேட்சலில் உள்ள ரவி குமார் மாத SIP தொகை என்ன?",
+        lang_tag,
+        client=client,
+    )
+
+    assert result.intent == IntentName.GET_SIP_DETAILS.value
+    assert result.client_name == "ரவி குமார்"
+    assert result.town == "மேட்சல்"
+    assert result.draft_language == SupportedLanguage.TAMIL
 
 
 def test_parse_policy_query_without_town() -> None:
@@ -250,7 +274,7 @@ def test_parse_empty_or_non_string_input_raises_validation_error(bad_text) -> No
     sdk_mock.models.generate_content.assert_not_called()
 
 
-@pytest.mark.parametrize("bad_lang", ["fr", "ta", "", "unknown"])
+@pytest.mark.parametrize("bad_lang", ["fr", "ur", "", "unknown"])
 def test_parse_invalid_language_raises_validation_error(bad_lang: str) -> None:
     """Unsupported language raises IntentValidationError without calling Gemini."""
     client, sdk_mock = _make_mock_gemini_client({})

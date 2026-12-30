@@ -36,6 +36,8 @@ def test_build_draft_fallback_preserves_verified_facts_across_languages() -> Non
         ("en", "10 January 2027"),
         ("te", "10 జనవరి 2027"),
         ("hi", "10 जनवरी 2027"),
+        ("ta", "10 ஜனவரி 2027"),
+        ("ta-IN", "10 ஜனவரி 2027"),
     ):
         resp = build_draft_response(
             ev,
@@ -65,7 +67,7 @@ def test_build_draft_fallback_preserves_verified_facts_across_languages() -> Non
 )
 def test_build_parse_failure_response_safe_and_multilingual(exc) -> None:
     """Parser AI failures return safe unavailable AIResponse without leaking internals."""
-    for lang in ("en", "te", "hi"):
+    for lang in ("en", "te", "hi", "ta", "ta-IN"):
         resp = build_parse_failure_response(exc, language=lang)
         assert resp.decision == ResponseDecision.UNAVAILABLE
         assert resp.evidence == []

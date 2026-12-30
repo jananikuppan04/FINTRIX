@@ -9,7 +9,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class SupportedLanguage(str, Enum):
@@ -18,6 +18,41 @@ class SupportedLanguage(str, Enum):
     ENGLISH = "en"
     TELUGU = "te"
     HINDI = "hi"
+    TAMIL = "ta"
+
+
+_LANGUAGE_ALIASES: dict[str, SupportedLanguage] = {
+    "en": SupportedLanguage.ENGLISH,
+    "en-in": SupportedLanguage.ENGLISH,
+    "english": SupportedLanguage.ENGLISH,
+    "te": SupportedLanguage.TELUGU,
+    "te-in": SupportedLanguage.TELUGU,
+    "telugu": SupportedLanguage.TELUGU,
+    "hi": SupportedLanguage.HINDI,
+    "hi-in": SupportedLanguage.HINDI,
+    "hindi": SupportedLanguage.HINDI,
+    "ta": SupportedLanguage.TAMIL,
+    "ta-in": SupportedLanguage.TAMIL,
+    "tamil": SupportedLanguage.TAMIL,
+}
+
+
+def normalize_language_code(
+    language: str | SupportedLanguage,
+) -> SupportedLanguage:
+    """Normalize supported language codes and BCP-47 tags (en, te, hi, ta)."""
+    if isinstance(language, SupportedLanguage):
+        return language
+    if not isinstance(language, str):
+        raise ValueError("Language must be one of: en, te, hi, ta.")
+    normalized = language.strip().lower().replace("_", "-")
+    resolved = _LANGUAGE_ALIASES.get(normalized)
+    if resolved is None:
+        supported = ", ".join(lang.value for lang in SupportedLanguage)
+        raise ValueError(
+            f"Unsupported language {language!r}. Supported languages: {supported}."
+        )
+    return resolved
 
 
 class ResponseDecision(str, Enum):
@@ -39,8 +74,13 @@ class AIQueryRequest(BaseModel):
     text: str = Field(..., min_length=1, description="User question or command text.")
     language: SupportedLanguage = Field(
         default=SupportedLanguage.ENGLISH,
-        description="Core request language code (en, te, or hi).",
+        description="Core request language code (en, te, hi, or ta).",
     )
+
+    @field_validator("language", mode="before")
+    @classmethod
+    def _normalize_request_language(cls, value: object) -> SupportedLanguage:
+        return normalize_language_code(value)  # type: ignore[arg-type]
 
 
 class ParsedIntent(BaseModel):
@@ -61,6 +101,13 @@ class ParsedIntent(BaseModel):
         default=None,
         description="Optional requested language for a drafted follow-up message.",
     )
+
+    @field_validator("draft_language", mode="before")
+    @classmethod
+    def _normalize_draft_language(cls, value: object) -> Optional[SupportedLanguage]:
+        if value is None:
+            return None
+        return normalize_language_code(value)  # type: ignore[arg-type]
 
 
 class AIResponse(BaseModel):

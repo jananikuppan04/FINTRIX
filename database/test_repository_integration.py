@@ -103,6 +103,23 @@ def test_m4_repository_tasks_idempotency_consent_and_audit(tmp_path: Path) -> No
     assert c001_consent["voice_recording_consent"] is False
     assert c001_consent["third_party_asr_consent"] is False
 
+    # Seeded demo voice-consented client C002 has both flags granted cleanly; ownership & toggle work.
+    c002_consent = repo.get_client_consent("AG1", "C002")
+    assert c002_consent["messaging_consent"] is True
+    assert c002_consent["voice_recording_consent"] is True
+    assert c002_consent["third_party_asr_consent"] is True
+
+    # Cross-agent consent mutation is refused cleanly; legitimate update toggles without altering messaging consent.
+    assert repo.set_voice_asr_consent("AG2", "C002", True, True) is None
+    updated_c003 = repo.set_voice_asr_consent("AG1", "C003", True, True, source="UNIT_TEST")
+    assert updated_c003 is not None
+    assert updated_c003["voice_recording_consent"] is True
+    assert updated_c003["third_party_asr_consent"] is True
+    assert updated_c003["messaging_consent"] is True
+    revoked_c003 = repo.set_voice_asr_consent("AG1", "C003", True, False, source="UNIT_TEST")
+    assert revoked_c003["voice_recording_consent"] is True
+    assert revoked_c003["third_party_asr_consent"] is False
+
     # Task creation, replay, conflict, and update
     task, dup1 = repo.create_task("AG1", "C003", "2027-01-09", "Call Fatima", "req-01", "AG1:req-01")
     assert dup1 is False
@@ -217,3 +234,107 @@ def test_m4_repository_semantic_duplicate_callbacks_concurrency_and_timestamps(t
     created_ids = {task["task_id"] for task, _ in results}
     assert len(created_ids) == 1
     assert sum(1 for _, is_dup in results if not is_dup) == 1
+
+
+def test_m4_production_env_skips_demo_seeding_and_consent_ordering_matches_reads(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Production initialization skips demo seeding/C002 grants and consent writes match get_client_consent ordering."""
+    from database.repository import SQLiteM4Repository
+    from database.seed import seed_database
+
+    # 1. APP_ENV=production initializes empty schema safely without seeding demo agents, clients, or C002 consent.
+    monkeypatch.setenv("APP_ENV", "production")
+    prod_db = tmp_path / "prod_bootstrap.db"
+    prod_repo = get_repository(prod_db)
+
+    conn = sqlite3.connect(prod_db)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM agents").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM clients").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM consent").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+    c002_prod = prod_repo.get_client_consent("AG1", "C002")
+    assert c002_prod["messaging_consent"] is False
+    assert c002_prod["voice_recording_consent"] is False
+    assert c002_prod["third_party_asr_consent"] is False
+
+    with pytest.raises(RuntimeError, match="APP_ENV=production"):
+        seed_database(prod_db)
+
+    # Legitimate production bootstrap works without automatically granting consent.
+    conn = sqlite3.connect(prod_db)
+    try:
+        conn.execute(
+            "INSERT INTO agents (agent_id, agent_name, username, role, password_hash, status) VALUES ('REAL_AG1', 'Real Agent', 'real_ag1', 'distributor', 'hash', 'ACTIVE')"
+        )
+        conn.execute(
+            "INSERT INTO clients (client_id, agent_id, client_name, location, preferred_language) VALUES ('REAL_C1', 'REAL_AG1', 'Real Client', 'Hyderabad', 'en')"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    real_repo = SQLiteM4Repository(prod_db)
+    real_consent = real_repo.get_client_consent("REAL_AG1", "REAL_C1")
+    assert real_consent["messaging_consent"] is False
+    assert real_consent["voice_recording_consent"] is False
+    assert real_consent["third_party_asr_consent"] is False
+
+    # 2. Consistent consent ordering when multiple consent rows have non-monotonic recorded_at timestamps:
+    # rowid 1 has newer recorded_at ('2026-12-20') than rowid 2 ('2026-10-01').
+    conn = sqlite3.connect(prod_db)
+    try:
+        conn.execute(
+            """
+            INSERT INTO consent (consent_id, client_id, agent_id, consent_type, channel, is_granted, voice_recording_consent, third_party_asr_consent, recorded_at, source)
+            VALUES
+                ('CONS_NEW_DATE', 'REAL_C1', 'REAL_AG1', 'WHATSAPP', 'whatsapp', 1, 0, 0, '2026-12-20T00:00:00Z', 'MANUAL'),
+                ('CONS_OLD_DATE_HIGH_ROWID', 'REAL_C1', 'REAL_AG1', 'SMS', 'sms', 0, 0, 0, '2026-10-01T00:00:00Z', 'MANUAL')
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    # set_voice_asr_consent must update CONS_NEW_DATE (latest recorded_at), matching get_client_consent().
+    voice_res = real_repo.set_voice_asr_consent("REAL_AG1", "REAL_C1", True, True, source="EXPLICIT_OPT_IN")
+    assert voice_res is not None
+    assert voice_res["voice_recording_consent"] is True
+    assert voice_res["third_party_asr_consent"] is True
+    assert voice_res["messaging_consent"] is True
+
+    fetched = real_repo.get_client_consent("REAL_AG1", "REAL_C1")
+    assert fetched["voice_recording_consent"] is True
+    assert fetched["third_party_asr_consent"] is True
+    assert fetched["messaging_consent"] is True
+
+    # set_client_consent must also update the exact same latest recorded_at row.
+    msg_res = real_repo.set_client_consent("REAL_AG1", "REAL_C1", False, "email", third_party_asr_consent=False)
+    assert msg_res is not None
+    assert msg_res["messaging_consent"] is False
+    assert msg_res["voice_recording_consent"] is True
+    assert msg_res["third_party_asr_consent"] is False
+
+    fetched_after = real_repo.get_client_consent("REAL_AG1", "REAL_C1")
+    assert fetched_after["messaging_consent"] is False
+    assert fetched_after["voice_recording_consent"] is True
+    assert fetched_after["third_party_asr_consent"] is False
+
+    conn = sqlite3.connect(prod_db)
+    try:
+        old_row = conn.execute(
+            "SELECT is_granted, voice_recording_consent, third_party_asr_consent FROM consent WHERE consent_id = 'CONS_OLD_DATE_HIGH_ROWID'"
+        ).fetchone()
+        assert tuple(old_row) == (0, 0, 0)
+    finally:
+        conn.close()
+
+    # 3. Development/test seeding continues working normally.
+    monkeypatch.setenv("APP_ENV", "development")
+    dev_repo = get_repository(tmp_path / "dev_seeded.db")
+    assert dev_repo.get_client_consent("AG1", "C001")["voice_recording_consent"] is False
+    assert dev_repo.get_client_consent("AG1", "C002")["voice_recording_consent"] is True
+    assert dev_repo.get_client_consent("AG1", "C002")["third_party_asr_consent"] is True

@@ -22,19 +22,37 @@ def _future_date(days: int = 10) -> str:
     return (date.today() + timedelta(days=days)).isoformat()
 
 
-def test_backend_loads_real_m4_repository_even_in_production(tmp_path: Path) -> None:
-    """load_m4_repository and create_app load real database/ with no silent double fallback."""
+def test_backend_loads_real_m4_repository_even_in_production(tmp_path: Path, monkeypatch) -> None:
+    """load_m4_repository respects settings.app_env='production' even when process APP_ENV differs."""
+    import sqlite3
+
+    monkeypatch.setenv("APP_ENV", "development")
+    prod_db = tmp_path / "real_prod.db"
     prod_settings = Settings(
         app_name="FINTRIX Real M4 Prod",
         app_env="production",
         jwt_secret_key="S" * 40,
         allowed_origins=["https://app.fintrix.in"],
-        database_path=str(tmp_path / "real_prod.db"),
+        database_path=str(prod_db),
         sarvam_enabled=False,
     )
     loaded = load_m4_repository(prod_settings)
     assert isinstance(loaded, M4RepositoryAdapter)
     assert loaded.integration_mode == "m4_database_module"
+
+    # Despite process APP_ENV='development', settings.app_env='production' must prevent seeding demo agents/clients/C002 consent.
+    conn = sqlite3.connect(prod_db)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM agents").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM clients").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM consent").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+    c002_consent = loaded.get_client_consent("AG1", "C002")
+    assert c002_consent["messaging_consent"] is False
+    assert c002_consent.get("voice_recording_consent", False) is False
+    assert c002_consent.get("third_party_asr_consent", False) is False
 
     app = create_app(settings=prod_settings)
     with TestClient(app) as client:

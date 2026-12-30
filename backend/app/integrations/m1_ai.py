@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Protocol, Union
 
 import httpx
 
-from app.config import Settings
+from app.config import DEFAULT_GEMINI_MODEL, Settings
 from app.core.logging import get_logger
 
 logger = get_logger("fintrix.m1_ai")
@@ -67,7 +67,7 @@ _M3_TO_M1_INTENT: Dict[str, str] = {
 class _DisabledGeminiClient:
     """Offline stub ensuring tests without GEMINI_API_KEY do not load root .env."""
 
-    def __init__(self, model: str = "gemini-3.5-flash-lite") -> None:
+    def __init__(self, model: str = DEFAULT_GEMINI_MODEL) -> None:
         self.model = model
 
     def generate_text(self, *args: Any, **kwargs: Any) -> str:
@@ -364,7 +364,15 @@ class M1ModuleAdapter:
             normalized = normalize_ai_response(raw)
             if normalized.decision == "draft" and isinstance(normalized.draft, dict) and not normalized.draft.get("language"):
                 normalized.draft["language"] = normalize_language_code(intent.draft_language or language)
-            if any(tag in normalized.reply for tag in ("Template fallback", "టెంప్లేట్ ఫాల్‌బ్యాక్", "टेम्पलेट फ़ॉलबैक")):
+            if any(
+                tag in normalized.reply
+                for tag in (
+                    "Template fallback",
+                    "టెంప్లేట్ ఫాల్‌బ్యాక్",
+                    "टेम्पलेट फ़ॉलबैक",
+                    "டெம்ப்ளேட் பின்னணி",
+                )
+            ):
                 normalized.fallback_used = True
                 normalized.reduced_functionality = True
             if intent.fallback_used and not normalized.fallback_used:

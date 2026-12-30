@@ -40,7 +40,15 @@ def get_client_agent_id(conn, client_id):
     return client["agent_id"]
 
 
-def seed_database(db_path=None):
+def is_production_env(app_env: str | None = None) -> bool:
+    """Return True when APP_ENV is set to production."""
+    raw = app_env if app_env is not None else os.getenv("APP_ENV", "")
+    return str(raw).strip().lower() == "production"
+
+
+def seed_database(db_path=None, *, app_env: str | None = None):
+    if is_production_env(app_env):
+        raise RuntimeError("Demo database seeding is disabled when APP_ENV=production.")
     initialize_database(db_path)
     conn = get_connection(db_path)
 
@@ -398,6 +406,7 @@ def seed_database(db_path=None):
 
         consent_types = ["SMS", "WHATSAPP", "EMAIL", "CALL", "OTHER"]
 
+        seeded_c002 = False
         for n in range(1, 51):
             client_id = f"C{n:03d}"
             agent_id = get_client_agent_id(conn, client_id)
@@ -406,18 +415,20 @@ def seed_database(db_path=None):
             revoked = recorded if granted == 0 and n % 8 == 0 else None
             ctype = "WHATSAPP" if n <= 4 else consent_types[n % len(consent_types)]
 
-            conn.execute(
+            cur = conn.execute(
                 """INSERT OR IGNORE INTO consent
                    (consent_id, client_id, agent_id, consent_type, channel,
                     is_granted, voice_recording_consent, third_party_asr_consent,
                     recorded_at, updated_at, source, revoked_at)
-                   VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     f"CONS{n:03d}", client_id, agent_id,
                     ctype, ctype.lower(),
-                    granted, recorded, recorded, "DEMO_SEED", revoked
+                    granted, 0, 0, recorded, recorded, "DEMO_SEED", revoked
                 )
             )
+            if client_id == "C002" and cur.rowcount == 1:
+                seeded_c002 = True
 
         # --------------------------------------------------
         # 10. AUDIT LOGS
@@ -592,6 +603,16 @@ def seed_database(db_path=None):
 
     finally:
         conn.close()
+
+    if seeded_c002:
+        from .repository import SQLiteM4Repository
+        SQLiteM4Repository(db_path, seed_if_needed=False).set_voice_asr_consent(
+            "AG1",
+            "C002",
+            voice_recording_consent=True,
+            third_party_asr_consent=True,
+            source="DEMO_SEED_VOICE",
+        )
 
 
 if __name__ == "__main__":

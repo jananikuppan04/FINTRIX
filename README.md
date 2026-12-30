@@ -177,11 +177,11 @@ flowchart TD
 
 | Language | Priority |
 |---|---|
-| Telugu | High |
-| Hindi | High |
-| English | High |
-| Tamil | Medium |
-| Urdu | Medium |
+| Telugu | Supported (`te` / `te-IN`) |
+| Hindi | Supported (`hi` / `hi-IN`) |
+| English | Supported (`en` / `en-IN`) |
+| Tamil | Supported (`ta` / `ta-IN`) |
+| Urdu | Future Scope |
 | Kannada | Future Scope |
 
 ### Language Capabilities
@@ -202,13 +202,13 @@ flowchart TD
 |---|---|
 | AI Development Platform | Google Antigravity |
 | Frontend | React + Vite |
-| Styling | Tailwind CSS |
-| UI Components | shadcn/ui |
+| Styling | Custom CSS Design System (Warm Bharat Fintech light/dark themes) |
+| UI Components | Custom Accessible React Components |
 | Backend | Python FastAPI |
-| Artificial Intelligence | Google Gemini API |
+| Artificial Intelligence | Google Gemini API (`gemini-2.5-flash` default) |
 | Database | SQLite |
 | Future Database | PostgreSQL |
-| Speech Recognition | Web Speech API |
+| Speech Recognition | Web Speech API (primary/fallback) + MediaRecorder → M3 Sarvam `saaras:v4` ASR (opt-in) |
 | Text-to-Speech | Browser Speech Synthesis |
 | Authentication | JWT |
 | Data Validation | Pydantic |
@@ -273,7 +273,7 @@ FINTRIX/
 | Member | Role | Folder | Branch |
 |---|---|---|---|
 | M1 - Janani K | Team Lead and AI Engineer | ai_engine | feature/ai |
-| M2 | Frontend Developer | frontend | feature/ui |
+| M2 | Frontend Developer | frontend | frontend |
 | M3 | Backend Developer | backend | feature/api |
 | M4 | Database Developer | database | feature/data |
 | M5 | Voice AI Developer | voice | feature/voice |
@@ -357,15 +357,14 @@ flowchart TD
 
 **Working Folder:** `frontend/`
 
-**Git Branch:** `feature/ui`
+**Git Branch:** `frontend`
 
 ### Technologies
 
 - React
 - Vite
-- Tailwind CSS
-- JavaScript
-- shadcn/ui
+- Custom CSS Design System (`frontend/src/styles.css`)
+- JavaScript (ES Modules)
 - REST API
 
 ### Responsibilities
@@ -658,15 +657,21 @@ flowchart TD
 
 ### Language Codes
 
-| Language | Code |
-|---|---|
-| Telugu | te-IN |
-| Hindi | hi-IN |
-| English | en-IN |
-| Tamil | ta-IN |
-| Urdu | ur-IN |
+| Language | Code | Status |
+|---|---|---|
+| Telugu | `te` / `te-IN` | Implemented (M1–M5 code; hardware device verification ongoing) |
+| Hindi | `hi` / `hi-IN` | Implemented (M1–M5 code; hardware device verification ongoing) |
+| English | `en` / `en-IN` | Implemented (M1–M5 code; hardware device verification ongoing) |
+| Tamil | `ta` / `ta-IN` | Implemented (M1–M5 code; hardware device verification ongoing) |
+| Urdu | `ur-IN` | Future Scope (not implemented end-to-end) |
 
-Voice availability must be tested on each supported device.
+### Hybrid Voice & Consent Pipeline
+
+- **Browser STT Fallback (`SpeechRecognition`):** Captures `en-IN`, `te-IN`, `hi-IN`, and `ta-IN` directly in supported browsers into the editable composer without auto-submitting.
+- **MediaRecorder + M3 Sarvam ASR (`POST /api/voice/transcribe`):** Captures bounded WebM/Ogg/MP4 audio (`<= 28s` UI default / `<= 30s`, `<= 5 MB` backend limit) for `saaras:v4` `mode="codemix"` transcription when `SARVAM_ENABLED=true`.
+- **Fail-Closed Consent Gate:** Backend ASR requires **both** `voice_recording_consent` and `third_party_asr_consent` on the selected client (`403 voice_consent_required` otherwise, and revoking consent immediately blocks subsequent ASR calls).
+
+Voice availability and live code-mixed recognition must be tested on each supported physical device with live credentials before claiming real-world device readiness.
 
 ### Related Members
 
@@ -838,16 +843,16 @@ sequenceDiagram
 All five FINTRIX modules (`ai_engine/`, `frontend/`, `backend/`, `database/`, `voice/`) are integrated on the shared FastAPI + SQLite + Gemini + React/Vite architecture:
 
 - **M1 (`ai_engine/`)**: Gemini AI Engine (`google-genai`, intent extraction, deterministic financial safety gate, Evidence Capsule grounding validator, multilingual templates/fallback).
-- **M2 (`frontend/`)**: React + Vite web application (`LoginPanel`, `ClientList`, `ScheduledTasksPanel`, `ChatPanel`, `EvidenceCapsule`, mobile-responsive layout).
-- **M3 (`backend/`)**: FastAPI server (`app.main:app`) integrating M1 (`m1_ai_engine_module`) and M4 (`m4_database_module`), JWT auth, rate limiting, audit logging, and safety validation.
-- **M4 (`database/`)**: SQLite repository (`database/fintrix.db`, paise-to-rupee precision, 100-client synthetic dataset, agent-scoped ownership, transaction-safe semantic duplicate callback prevention, consent defaults).
-- **M5 (`voice/`)**: Browser Web Speech API (`SpeechRecognition` STT + `SpeechSynthesis` TTS) and bounded audio capture utilities (`voice/index.js`).
+- **M2 (`frontend/`)**: React + Vite web application (`LoginPanel`, `ClientList`, `ClientManagerPanel`, `FinancialRecordsPanel`, `MessageDraftPanel`, `HistoryPanel`, `ScheduledTasksPanel`, `ChatPanel`, `EvidenceCapsule`, mobile-responsive layout).
+- **M3 (`backend/`)**: FastAPI server (`app.main:app`) integrating M1 (`m1_ai_engine_module`) and M4 (`m4_database_module`), JWT auth, rate limiting, audit logging, `/api/voice/transcribe` proxy, and safety validation.
+- **M4 (`database/`)**: SQLite repository (`database/fintrix.db`, paise-to-rupee precision, 100-client synthetic dataset, agent-scoped ownership, transaction-safe semantic duplicate callback prevention, explicit production seeding guard, consent ordering).
+- **M5 (`voice/`)**: Browser Web Speech API (`SpeechRecognition` STT + `SpeechSynthesis` TTS), MediaRecorder audio capture utilities, and conservative opt-in code-switch helpers (`voice/index.js`).
 
 ## 1. Prerequisites
 
-- **Python:** 3.11+ (tested on Python 3.11.0 with `.venv`)
+- **Python:** 3.11+ (tested on Python 3.13.7 with `.venv`)
 - **Node.js:** 20+ and **npm**
-- **Browser:** Google Chrome / Chromium (for Web Speech API STT & SpeechSynthesis TTS)
+- **Browser:** Google Chrome / Chromium (for Web Speech API STT, MediaRecorder, & SpeechSynthesis TTS)
 - **API Key:** Valid Google Gemini API key (configured server-side only)
 
 ## 2. Dependency Installation
@@ -871,18 +876,18 @@ Pop-Location
 
 ## 3. Environment Configuration & Gemini API Setup
 
-1. Copy `.env.example` to `.env` at the repository root and configure your Gemini key server-side:
+1. Copy `.env.example` to `.env` at the repository root (or `backend/.env.example` to `backend/.env`) and configure your Gemini key server-side:
 
 ```env
 GEMINI_API_KEY=<your-gemini-api-key>
-GEMINI_MODEL=gemini-3.5-flash-lite
+GEMINI_MODEL=gemini-2.5-flash
 ```
 
-2. Optional backend overrides (`backend/.env.example`) control `APP_ENV`, `DATABASE_PATH` (defaults cleanly to `database/fintrix.db`), `JWT_SECRET_KEY` (required ≥32 chars in `production`), `ALLOWED_ORIGINS`, and `SARVAM_ENABLED`.
+2. Optional backend overrides (`backend/.env.example`) control `APP_ENV`, `DATABASE_PATH` (defaults cleanly to `database/fintrix.db`), `JWT_SECRET_KEY` (required ≥32 chars in `production`), `ALLOWED_ORIGINS`, `SARVAM_ENABLED`, and `SARVAM_API_KEY`.
 3. **Security Notes:**
-   - Never expose `GEMINI_API_KEY`, `JWT_SECRET_KEY`, `.env`, or `database/*.db` in client code or Git commits.
-   - Only the Python backend (`ai_engine/` inside FastAPI) communicates with Gemini.
-   - **Sarvam code-mixed audio transcription remains disabled by default (`SARVAM_ENABLED=false`)** until explicit customer consent & provider credentials are configured.
+   - Never expose `GEMINI_API_KEY`, `SARVAM_API_KEY`, `JWT_SECRET_KEY`, `.env`, or `database/*.db` in client code or Git commits.
+   - Only the Python backend (`ai_engine/` and `backend/`) communicates with Gemini and Sarvam.
+   - **Sarvam code-mixed audio transcription remains disabled by default (`SARVAM_ENABLED=false`)** until explicit client consent (`voice_recording_consent` & `third_party_asr_consent`) & provider credentials are configured.
 
 ## 4. SQLite Database Initialization
 
@@ -930,11 +935,11 @@ Sign in at `http://127.0.0.1:5173` using synthetic demo agent accounts configure
 | `ag2` | `AG2` | Priya Nair | `C004` Anita (Hyderabad, hidden from `AG1`) |
 | `ag3` | `AG3` | Vikram Rao | `AG3`-assigned clients only |
 
-### English, Telugu & Hindi Voice Usage
+### English, Telugu, Hindi & Tamil Voice Usage
 
-- Select **English (`en`)**, **తెలుగు (`te`)**, or **हिन्दी (`hi`)** from the top language selector.
-- Click **Tap to speak** to capture speech via the browser Web Speech API (`en-IN`, `te-IN`, `hi-IN`).
-- Recognized speech populates the editable question composer **and never auto-submits** — review/edit text and press **Send**.
+- Select **English (`en`)**, **తెలుగు (`te`)**, **हिन्दी (`hi`)**, or **தமிழ் (`ta`)** from the top language selector.
+- Click **Browser Mic (Free)** to capture speech via the browser Web Speech API (`en-IN`, `te-IN`, `hi-IN`, `ta-IN`), or use **Code-Mix Audio (M3)** on a voice-consented client when backend Sarvam ASR is enabled.
+- Recognized speech populates the editable question composer **and never auto-submits** — review/edit text and press **Send Question**.
 - Click **Listen** on an assistant response or **Listen Draft** on a message preview to play audio via browser Speech Synthesis, and **Stop Audio** to cancel playback.
 - If the microphone is unavailable or denied, typed input remains fully functional.
 
@@ -977,7 +982,7 @@ node --test voice/voice.test.mjs
 |---|---|
 | main | Integrated project |
 | feature/ai | AI development |
-| feature/ui | Frontend development |
+| frontend | Frontend development |
 | feature/api | Backend development |
 | feature/data | Database development |
 | feature/voice | Voice development |
@@ -1002,7 +1007,7 @@ git switch -c feature/ai
 **M2 — Frontend**
 
 ```bash
-git switch -c feature/ui
+git switch -c frontend
 ```
 
 **M3 — Backend**

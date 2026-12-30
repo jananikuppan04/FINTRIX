@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .connection import DEFAULT_DB_PATH, get_connection, initialize_database
 from .multilingual import normalize_search_name, normalize_search_town
-from .seed import seed_database
+from .seed import is_production_env, seed_database
 
 
 class DatabaseIdempotencyConflictError(ValueError):
@@ -72,24 +72,27 @@ def _paise_to_rupees(paise: Optional[int]) -> Optional[int | float]:
 class SQLiteM4Repository:
     """Agent-scoped SQLite repository wrapping M4 schema, queries, and seeding."""
 
-    def __init__(self, db_path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        db_path: str | Path | None = None,
+        *,
+        seed_if_needed: bool = True,
+        app_env: Optional[str] = None,
+    ) -> None:
         self.db_path = str(db_path) if db_path else str(DEFAULT_DB_PATH)
-        self._ensure_ready()
+        self._app_env = app_env
+        if seed_if_needed:
+            self._ensure_ready()
 
     def _connect(self) -> sqlite3.Connection:
         return get_connection(self.db_path)
 
     def _ensure_ready(self) -> None:
         initialize_database(self.db_path)
-        with self._connect() as conn:
-            row = conn.execute("SELECT COUNT(*) AS cnt FROM agents").fetchone()
-            has_agents = bool(row and row["cnt"] > 0)
-        if not has_agents:
-            seed_database(self.db_path)
-        else:
-            # Ensure existing seeded databases (e.g., pre-integration fintrix.db)
-            # have agent usernames/password hashes and demo records aligned safely.
-            seed_database(self.db_path)
+        if is_production_env(self._app_env):
+            # In production, initialize schema/migrations only and never seed demo agents, clients, or C002 consent.
+            return
+        seed_database(self.db_path, app_env=self._app_env)
 
     def health_check(self) -> bool:
         try:
@@ -734,6 +737,9 @@ class SQLiteM4Repository:
         client_id: str,
         messaging_consent: bool,
         channel: str = "whatsapp",
+        *,
+        voice_recording_consent: Optional[bool] = None,
+        third_party_asr_consent: Optional[bool] = None,
     ) -> Optional[Dict[str, Any]]:
         now_iso = datetime.now(timezone.utc).isoformat()
         clean_channel = (channel or "whatsapp").strip().lower()
@@ -741,70 +747,95 @@ class SQLiteM4Repository:
         if ctype not in ("SMS", "WHATSAPP", "EMAIL", "CALL", "OTHER"):
             ctype = "OTHER"
 
-        with self._connect() as conn:
-            owner = conn.execute(
-                "SELECT client_id FROM clients WHERE agent_id = ? AND UPPER(client_id) = UPPER(?) LIMIT 1",
-                (agent_id, client_id.strip()),
-            ).fetchone()
-            if not owner:
-                return None
-            resolved_cid = owner["client_id"]
+        conn = self._connect()
+        try:
+            with conn:
+                owner = conn.execute(
+                    "SELECT client_id FROM clients WHERE agent_id = ? AND UPPER(client_id) = UPPER(?) LIMIT 1",
+                    (agent_id, client_id.strip()),
+                ).fetchone()
+                if not owner:
+                    return None
+                resolved_cid = owner["client_id"]
 
-            existing = conn.execute(
-                "SELECT consent_id, voice_recording_consent, third_party_asr_consent FROM consent WHERE client_id = ? ORDER BY rowid DESC LIMIT 1",
-                (resolved_cid,),
-            ).fetchone()
-            revoked_at = None if messaging_consent else now_iso
-
-            if existing:
-                conn.execute(
+                existing = conn.execute(
                     """
-                    UPDATE consent
-                    SET agent_id = ?,
-                        consent_type = ?,
-                        channel = ?,
-                        is_granted = ?,
-                        revoked_at = ?,
-                        updated_at = ?
-                    WHERE consent_id = ?
+                    SELECT consent_id, voice_recording_consent, third_party_asr_consent
+                    FROM consent
+                    WHERE client_id = ?
+                    ORDER BY recorded_at DESC, rowid DESC
+                    LIMIT 1
                     """,
-                    (
-                        agent_id,
-                        ctype,
-                        clean_channel,
-                        1 if messaging_consent else 0,
-                        revoked_at,
-                        now_iso,
-                        existing["consent_id"],
-                    ),
-                )
-                voice_consent = bool(existing["voice_recording_consent"])
-                asr_consent = bool(existing["third_party_asr_consent"])
-            else:
-                conn.execute(
-                    """
-                    INSERT INTO consent (
-                        consent_id, client_id, agent_id, consent_type, channel,
-                        is_granted, voice_recording_consent, third_party_asr_consent,
-                        recorded_at, updated_at, source, revoked_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 'BACKEND_API', ?)
-                    """,
-                    (
-                        f"CONS-{uuid.uuid4().hex[:8].upper()}",
-                        resolved_cid,
-                        agent_id,
-                        ctype,
-                        clean_channel,
-                        1 if messaging_consent else 0,
-                        now_iso,
-                        now_iso,
-                        revoked_at,
-                    ),
-                )
-                voice_consent = False
-                asr_consent = False
+                    (resolved_cid,),
+                ).fetchone()
+                revoked_at = None if messaging_consent else now_iso
 
-            conn.commit()
+                if existing:
+                    next_voice = (
+                        bool(voice_recording_consent)
+                        if voice_recording_consent is not None
+                        else bool(existing["voice_recording_consent"])
+                    )
+                    next_asr = (
+                        bool(third_party_asr_consent)
+                        if third_party_asr_consent is not None
+                        else bool(existing["third_party_asr_consent"])
+                    )
+                    conn.execute(
+                        """
+                        UPDATE consent
+                        SET agent_id = ?,
+                            consent_type = ?,
+                            channel = ?,
+                            is_granted = ?,
+                            voice_recording_consent = ?,
+                            third_party_asr_consent = ?,
+                            revoked_at = ?,
+                            updated_at = ?
+                        WHERE consent_id = ?
+                        """,
+                        (
+                            agent_id,
+                            ctype,
+                            clean_channel,
+                            1 if messaging_consent else 0,
+                            1 if next_voice else 0,
+                            1 if next_asr else 0,
+                            revoked_at,
+                            now_iso,
+                            existing["consent_id"],
+                        ),
+                    )
+                    voice_consent = next_voice
+                    asr_consent = next_asr
+                else:
+                    next_voice = bool(voice_recording_consent) if voice_recording_consent is not None else False
+                    next_asr = bool(third_party_asr_consent) if third_party_asr_consent is not None else False
+                    conn.execute(
+                        """
+                        INSERT INTO consent (
+                            consent_id, client_id, agent_id, consent_type, channel,
+                            is_granted, voice_recording_consent, third_party_asr_consent,
+                            recorded_at, updated_at, source, revoked_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BACKEND_API', ?)
+                        """,
+                        (
+                            f"CONS-{uuid.uuid4().hex[:8].upper()}",
+                            resolved_cid,
+                            agent_id,
+                            ctype,
+                            clean_channel,
+                            1 if messaging_consent else 0,
+                            1 if next_voice else 0,
+                            1 if next_asr else 0,
+                            now_iso,
+                            now_iso,
+                            revoked_at,
+                        ),
+                    )
+                    voice_consent = next_voice
+                    asr_consent = next_asr
+
             return {
                 "client_id": resolved_cid,
                 "messaging_consent": messaging_consent,
@@ -813,8 +844,106 @@ class SQLiteM4Repository:
                 "third_party_asr_consent": asr_consent,
                 "updated_at": now_iso,
             }
+        finally:
+            conn.close()
+
+    def set_voice_asr_consent(
+        self,
+        agent_id: str,
+        client_id: str,
+        voice_recording_consent: bool,
+        third_party_asr_consent: bool,
+        source: str = "BACKEND_API",
+    ) -> Optional[Dict[str, Any]]:
+        """Explicitly grant or revoke voice-recording and third-party ASR consent without altering messaging consent."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        clean_source = (source or "BACKEND_API").strip() or "BACKEND_API"
+        voice_int = 1 if voice_recording_consent else 0
+        asr_int = 1 if third_party_asr_consent else 0
+
+        conn = self._connect()
+        try:
+            with conn:
+                owner = conn.execute(
+                    "SELECT client_id FROM clients WHERE agent_id = ? AND UPPER(client_id) = UPPER(?) LIMIT 1",
+                    (agent_id, client_id.strip()),
+                ).fetchone()
+                if not owner:
+                    return None
+                resolved_cid = owner["client_id"]
+
+                existing = conn.execute(
+                    """
+                    SELECT consent_id, is_granted, revoked_at, channel, consent_type
+                    FROM consent
+                    WHERE client_id = ?
+                    ORDER BY recorded_at DESC, rowid DESC
+                    LIMIT 1
+                    """,
+                    (resolved_cid,),
+                ).fetchone()
+
+                if existing:
+                    conn.execute(
+                        """
+                        UPDATE consent
+                        SET agent_id = ?,
+                            voice_recording_consent = ?,
+                            third_party_asr_consent = ?,
+                            updated_at = ?,
+                            source = ?
+                        WHERE consent_id = ?
+                        """,
+                        (
+                            agent_id,
+                            voice_int,
+                            asr_int,
+                            now_iso,
+                            clean_source,
+                            existing["consent_id"],
+                        ),
+                    )
+                    messaging_consent = bool(existing["is_granted"]) and not bool(existing["revoked_at"])
+                    channel = (existing["channel"] or existing["consent_type"] or "none").lower()
+                else:
+                    conn.execute(
+                        """
+                        INSERT INTO consent (
+                            consent_id, client_id, agent_id, consent_type, channel,
+                            is_granted, voice_recording_consent, third_party_asr_consent,
+                            recorded_at, updated_at, source, revoked_at
+                        ) VALUES (?, ?, ?, 'OTHER', 'other', 0, ?, ?, ?, ?, ?, NULL)
+                        """,
+                        (
+                            f"CONS-{uuid.uuid4().hex[:8].upper()}",
+                            resolved_cid,
+                            agent_id,
+                            voice_int,
+                            asr_int,
+                            now_iso,
+                            now_iso,
+                            clean_source,
+                        ),
+                    )
+                    messaging_consent = False
+                    channel = "other"
+
+            return {
+                "client_id": resolved_cid,
+                "messaging_consent": messaging_consent,
+                "channel": channel,
+                "voice_recording_consent": bool(voice_int),
+                "third_party_asr_consent": bool(asr_int),
+                "updated_at": now_iso,
+            }
+        finally:
+            conn.close()
 
 
-def get_repository(db_path: str | Path | None = None) -> SQLiteM4Repository:
+def get_repository(
+    db_path: str | Path | None = None,
+    *,
+    app_env: Optional[str] = None,
+) -> SQLiteM4Repository:
     """Entry point invoked by M3's ``load_m4_repository(settings)``."""
-    return SQLiteM4Repository(db_path=db_path)
+    return SQLiteM4Repository(db_path=db_path, app_env=app_env)

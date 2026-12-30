@@ -130,7 +130,10 @@ class GeminiClient:
         client: Optional[Any] = None,
     ) -> None:
         self.config: AIConfig = config if config is not None else load_config()
-        self.model: str = self.config.gemini_model
+        try:
+            self.model: str = self.config.require_model()
+        except ConfigurationError as exc:
+            raise GeminiConfigError(str(exc)) from None
 
         if client is not None:
             self._client = client

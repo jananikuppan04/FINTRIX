@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 from google.genai import errors
 
-from ai_engine.config import AIConfig
+from ai_engine.config import AIConfig, DEFAULT_GEMINI_MODEL
 from ai_engine.gemini_client import GeminiClient
 from ai_engine.response_generator import ResponseValidationError, respond
 from ai_engine.schemas import ParsedIntent, ResponseDecision
@@ -100,7 +100,7 @@ def _make_mock_gemini_client(*, reply_text: str = "", side_effect: Exception | N
         sdk_mock.models.generate_content.return_value = SimpleNamespace(text=reply_text)
     cfg = AIConfig(
         gemini_api_key="AIzaSyFakeSyntheticTestKey000000",
-        gemini_model="gemini-3.5-flash-lite",
+        gemini_model=DEFAULT_GEMINI_MODEL,
     )
     return GeminiClient(config=cfg, client=sdk_mock)
 
@@ -333,7 +333,7 @@ def test_zero_value_sip_and_multiple_records_same_client_in_respond() -> None:
             ],
         }
     ]
-    for lang in ("en", "te", "hi"):
+    for lang in ("en", "te", "hi", "ta", "ta-IN"):
         resp = respond(
             ParsedIntent(intent="get_sip_details", client_name="Lakshmi"),
             multi_sip_client,
@@ -343,6 +343,49 @@ def test_zero_value_sip_and_multiple_records_same_client_in_respond() -> None:
         assert resp.decision == ResponseDecision.ANSWER
         assert "₹0" in resp.reply
         assert "₹2,500" in resp.reply
+
+
+def test_tamil_query_draft_and_fallback_stay_in_tamil() -> None:
+    """Tamil queries generate Tamil replies, Tamil drafts, and Tamil script validation without degrading to English."""
+    c001 = [r for r in _demo_records() if r["id"] == "C001"]
+
+    sip_ta = respond(
+        ParsedIntent(intent="get_sip_details", client_name="Ravi Kumar", town="Medchal"),
+        c001,
+        "ta-IN",
+        active_agent_id="AG1",
+    )
+    assert sip_ta.decision == ResponseDecision.ANSWER
+    assert "₹5,000" in sip_ta.reply
+    assert "10 ஜனவரி 2027" in sip_ta.reply
+    assert "SIP001.amount_inr" in sip_ta.evidence
+
+    clean_tamil_draft = "வணக்கம் Ravi Kumar, உங்கள் அடுத்த ₹5,000 SIP தவணை தேதி 10 ஜனவரி 2027."
+    contaminated_tamil_draft = "नमस्ते Ravi Kumar, உங்கள் அடுத்த ₹5,000 SIP தவணை தேதி 10 ஜனவரி 2027."
+
+    ok_draft = respond(
+        ParsedIntent(intent="draft_message", client_name="Ravi Kumar", town="Medchal", draft_language="ta-IN"),
+        c001,
+        "ta",
+        client=_make_mock_gemini_client(reply_text=clean_tamil_draft),
+        active_agent_id="AG1",
+    )
+    assert ok_draft.decision == ResponseDecision.DRAFT
+    assert ok_draft.draft == clean_tamil_draft
+    assert "செய்தி வரைவு" in ok_draft.reply
+
+    fallback_draft = respond(
+        ParsedIntent(intent="draft_message", client_name="Ravi Kumar", town="Medchal", draft_language="ta"),
+        c001,
+        "ta",
+        client=_make_mock_gemini_client(reply_text=contaminated_tamil_draft),
+        active_agent_id="AG1",
+    )
+    assert fallback_draft.decision == ResponseDecision.DRAFT
+    assert fallback_draft.draft is not None
+    assert "नमस्ते" not in fallback_draft.draft
+    assert any("\u0B80" <= ch <= "\u0BFF" for ch in fallback_draft.draft)
+    assert "₹5,000" in fallback_draft.draft
 
 
 def test_respond_validates_bad_language_and_intent_shape() -> None:

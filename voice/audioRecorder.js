@@ -7,13 +7,14 @@
  */
 
 import { VOICE_ERROR_CODES, VoiceError } from './errors.js';
-import { getMicrophonePermissionState } from './stt.js';
+import { getMicrophonePermissionState, getSecureContextStatus } from './stt.js';
 
 /**
  * Provisional default cap (28 seconds) pending M3 confirmation of backend ASR limits.
  * Callers can override via `options.maxDurationMs`.
  */
 export const DEFAULT_MAX_RECORDING_DURATION_MS = 28000;
+export const DEFAULT_MIN_RECORDING_DURATION_MS = 0;
 export const DEFAULT_MIN_RECORDING_BYTES = 1;
 export const DEFAULT_AUDIO_BITS_PER_SECOND = 24000;
 
@@ -83,9 +84,11 @@ export async function getAudioCaptureCapabilities(
   env = globalThis,
   preferredTypes = PREFERRED_AUDIO_MIME_TYPES
 ) {
+  const secureContext = getSecureContextStatus(env);
   const mediaDevicesSupported = typeof env?.navigator?.mediaDevices?.getUserMedia === 'function';
   const mediaRecorderSupported = typeof env?.MediaRecorder === 'function';
-  const supported = isAudioCaptureSupported(env);
+  const apiSupported = isAudioCaptureSupported(env);
+  const supported = apiSupported && !secureContext.blockedByInsecureContext;
   const microphonePermission = await getMicrophonePermissionState(env);
 
   const supportedMimeTypes = [];
@@ -103,8 +106,12 @@ export async function getAudioCaptureCapabilities(
 
   return {
     supported,
+    apiSupported,
     mediaDevicesSupported,
     mediaRecorderSupported,
+    isSecureContext: secureContext.isSecureContext,
+    isLocalhost: secureContext.isLocalhost,
+    secureContextDiagnostic: secureContext.diagnostic,
     microphonePermission,
     supportedMimeTypes,
     preferredMimeType: supportedMimeTypes[0] ?? null,
@@ -191,6 +198,7 @@ export class BrowserAudioRecorder {
    *
    * @param {object} [options]
    * @param {number} [options.maxDurationMs]
+   * @param {number} [options.minDurationMs]
    * @param {number} [options.minBytes]
    * @param {number} [options.audioBitsPerSecond]
    * @param {number} [options.timesliceMs]
@@ -212,6 +220,18 @@ export class BrowserAudioRecorder {
    * }>}
    */
   async record(options = {}) {
+    const secureContext = getSecureContextStatus(this.env);
+    if (secureContext.blockedByInsecureContext) {
+      const error = new VoiceError(
+        VOICE_ERROR_CODES.PERMISSION_DENIED,
+        secureContext.diagnostic,
+        { nativeError: 'insecure-context' }
+      );
+      options.onStateChange?.('error');
+      options.onError?.(error);
+      throw error;
+    }
+
     if (!isAudioCaptureSupported(this.env)) {
       const error = new VoiceError(
         VOICE_ERROR_CODES.UNSUPPORTED_BROWSER,
@@ -241,6 +261,10 @@ export class BrowserAudioRecorder {
       typeof options.maxDurationMs === 'number' && Number.isFinite(options.maxDurationMs) && options.maxDurationMs > 0
         ? options.maxDurationMs
         : DEFAULT_MAX_RECORDING_DURATION_MS;
+    const minDurationMs =
+      typeof options.minDurationMs === 'number' && Number.isFinite(options.minDurationMs) && options.minDurationMs >= 0
+        ? options.minDurationMs
+        : DEFAULT_MIN_RECORDING_DURATION_MS;
     const minBytes =
       typeof options.minBytes === 'number' && Number.isFinite(options.minBytes) && options.minBytes >= 1
         ? Math.floor(options.minBytes)
@@ -270,6 +294,9 @@ export class BrowserAudioRecorder {
         chunks: [],
         mimeType: '',
         startedAt: 0,
+        fallbackStartedAt: 0,
+        stopRequestedAt: 0,
+        emittedRecordingState: false,
         stopRequested: false,
         cancelRequested: false,
         stoppedByTimeout: false,
@@ -308,6 +335,7 @@ export class BrowserAudioRecorder {
         session.settled = true;
         clearTimers();
         session.cleanup();
+        session.chunks = [];
         stopMediaStreamTracks(session.stream);
         session.stream = null;
         session.recorder = null;
@@ -358,7 +386,22 @@ export class BrowserAudioRecorder {
           return;
         }
 
-        const durationMs = session.startedAt > 0 ? Math.max(0, Date.now() - session.startedAt) : 0;
+        const effectiveStart = session.startedAt > 0 ? session.startedAt : session.fallbackStartedAt;
+        const effectiveEnd = session.stopRequestedAt > 0 ? session.stopRequestedAt : Date.now();
+        const durationMs = effectiveStart > 0 ? Math.max(0, effectiveEnd - effectiveStart) : 0;
+
+        if (minDurationMs > 0 && durationMs < minDurationMs) {
+          finish(
+            new VoiceError(
+              VOICE_ERROR_CODES.EMPTY_RECORDING,
+              `Recording was too short (${durationMs} ms; minimum ${minDurationMs} ms required). Please speak longer or type your question.`,
+              { nativeError: 'below-min-duration' }
+            ),
+            null
+          );
+          return;
+        }
+
         const ext = getFileExtensionForMimeType(resolvedMime);
 
         finish(null, {
@@ -500,19 +543,25 @@ export class BrowserAudioRecorder {
           };
 
           recorder.onstart = () => {
-            if (!session.settled) {
+            if (session.settled) {
+              return;
+            }
+            session.startedAt = Date.now();
+            if (!session.emittedRecordingState) {
+              session.emittedRecordingState = true;
               options.onStateChange?.('recording');
             }
           };
 
           try {
-            session.startedAt = Date.now();
+            session.fallbackStartedAt = Date.now();
             if (typeof options.timesliceMs === 'number' && options.timesliceMs > 0) {
               recorder.start(options.timesliceMs);
             } else {
               recorder.start();
             }
-            if (recorder.state === 'recording') {
+            if (recorder.state === 'recording' && !session.emittedRecordingState) {
+              session.emittedRecordingState = true;
               options.onStateChange?.('recording');
             }
           } catch (cause) {
@@ -529,8 +578,9 @@ export class BrowserAudioRecorder {
 
           if (typeof options.onDurationTick === 'function') {
             session.tickTimerId = setInterval(() => {
-              if (!session.settled && session.startedAt > 0) {
-                options.onDurationTick(Date.now() - session.startedAt);
+              const effectiveStart = session.startedAt > 0 ? session.startedAt : session.fallbackStartedAt;
+              if (!session.settled && effectiveStart > 0) {
+                options.onDurationTick(Math.max(0, Date.now() - effectiveStart));
               }
             }, 250);
           }
@@ -562,6 +612,13 @@ export class BrowserAudioRecorder {
       return false;
     }
     session.stopRequested = true;
+    if (session.stopRequestedAt === 0) {
+      session.stopRequestedAt = Date.now();
+    }
+    if (session.tickTimerId !== null) {
+      clearInterval(session.tickTimerId);
+      session.tickTimerId = null;
+    }
 
     if (!session.recorder) {
       session.finalizeChunks?.();
@@ -596,7 +653,7 @@ export class BrowserAudioRecorder {
    */
   cancel() {
     const session = this.activeSession;
-    if (!session || session.settled) {
+    if (!session || session.settled || session.cancelRequested) {
       return false;
     }
     session.cancelRequested = true;

@@ -16,6 +16,7 @@ import {
   DEFAULT_AUDIO_BITS_PER_SECOND,
   DEFAULT_MAX_RECORDING_DURATION_MS,
   DEFAULT_MIN_RECORDING_BYTES,
+  DEFAULT_MIN_RECORDING_DURATION_MS,
   PREFERRED_AUDIO_MIME_TYPES,
   cancelRecording,
   defaultAudioRecorder,
@@ -38,9 +39,11 @@ import {
 } from './languages.js';
 import {
   BrowserSpeechToText,
+  cancelListening,
   createTranscriptState,
   defaultSttEngine,
   getMicrophonePermissionState,
+  getSecureContextStatus,
   getSpeechRecognitionConstructor,
   isSpeechRecognitionSupported,
   listen,
@@ -49,6 +52,7 @@ import {
 } from './stt.js';
 import {
   BrowserTextToSpeech,
+  DEFAULT_PLAYBACK_TIMEOUT_MS,
   defaultTtsEngine,
   getAvailableVoices,
   getSpeechSynthesisApi,
@@ -65,7 +69,9 @@ import {
  * @param {typeof globalThis} [env]
  */
 export async function getVoiceCapabilities(env = globalThis) {
-  const sttSupported = isSpeechRecognitionSupported(env);
+  const secureContext = getSecureContextStatus(env);
+  const sttApiSupported = isSpeechRecognitionSupported(env);
+  const sttSupported = sttApiSupported && !secureContext.blockedByInsecureContext;
   const ttsSupported = isSpeechSynthesisSupported(env);
   const microphonePermission = await getMicrophonePermissionState(env);
   const voices = ttsSupported ? await getAvailableVoices(env) : [];
@@ -86,7 +92,11 @@ export async function getVoiceCapabilities(env = globalThis) {
 
   return {
     sttSupported,
+    sttApiSupported,
     ttsSupported,
+    isSecureContext: secureContext.isSecureContext,
+    isLocalhost: secureContext.isLocalhost,
+    secureContextDiagnostic: secureContext.diagnostic,
     microphonePermission,
     voiceCount: voices.length,
     languages,
@@ -98,6 +108,7 @@ export {
   listen,
   speak,
   stopListening,
+  cancelListening,
   stopSpeaking,
   // Detailed variants & state helpers
   listenDetailed,
@@ -108,12 +119,14 @@ export {
   BrowserTextToSpeech,
   defaultSttEngine,
   defaultTtsEngine,
+  DEFAULT_PLAYBACK_TIMEOUT_MS,
   // Capability & voice inspection
   isSpeechRecognitionSupported,
   isSpeechSynthesisSupported,
   getSpeechRecognitionConstructor,
   getSpeechSynthesisApi,
   getMicrophonePermissionState,
+  getSecureContextStatus,
   getAvailableVoices,
   selectClosestVoice,
   // Language mapping
@@ -136,6 +149,7 @@ export {
   getAudioCaptureCapabilities,
   PREFERRED_AUDIO_MIME_TYPES,
   DEFAULT_MAX_RECORDING_DURATION_MS,
+  DEFAULT_MIN_RECORDING_DURATION_MS,
   DEFAULT_MIN_RECORDING_BYTES,
   DEFAULT_AUDIO_BITS_PER_SECOND,
   // Errors

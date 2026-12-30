@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  cancelListening,
   cancelRecording,
   getAudioCaptureCapabilities,
   getVoiceCapabilities,
@@ -60,25 +61,40 @@ export function ChatPanel({
   const [rawTranscriptNote, setRawTranscriptNote] = useState('');
   const [mixedSuggestion, setMixedSuggestion] = useState(null);
   const [confirmingMessageId, setConfirmingMessageId] = useState(null);
+  const voiceContextRef = useRef(0);
 
   const activeLangMeta =
     LANGUAGE_OPTIONS.find((opt) => opt.code === language) || LANGUAGE_OPTIONS[0];
 
   useEffect(() => {
     let active = true;
-    Promise.all([getVoiceCapabilities(), getAudioCaptureCapabilities()])
-      .then(([vCaps, aCaps]) => {
-        if (active) {
-          setVoiceCaps(vCaps);
-          setAudioCaps(aCaps);
-        }
-      })
-      .catch(() => {
-        // Typed input remains usable if capability inspection fails.
-      });
+    const refreshCapabilities = () => {
+      Promise.all([getVoiceCapabilities(), getAudioCaptureCapabilities()])
+        .then(([vCaps, aCaps]) => {
+          if (active) {
+            setVoiceCaps(vCaps);
+            setAudioCaps(aCaps);
+          }
+        })
+        .catch(() => {
+          // Typed input remains usable if capability inspection fails.
+        });
+    };
+
+    refreshCapabilities();
+
+    const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+    if (synth && typeof synth.addEventListener === 'function') {
+      synth.addEventListener('voiceschanged', refreshCapabilities);
+    }
+
     return () => {
       active = false;
-      stopListening();
+      voiceContextRef.current += 1;
+      if (synth && typeof synth.removeEventListener === 'function') {
+        synth.removeEventListener('voiceschanged', refreshCapabilities);
+      }
+      cancelListening();
       stopSpeaking();
       cancelRecording();
     };
@@ -86,6 +102,7 @@ export function ChatPanel({
 
   // Clear pending typed input and transient voice previews whenever the active client changes.
   useEffect(() => {
+    voiceContextRef.current += 1;
     setQuestionText('');
     setInterimText('');
     setVoiceNotice('');
@@ -93,22 +110,26 @@ export function ChatPanel({
     setMixedSuggestion(null);
     setIsListening(false);
     setIsRecordingAudio(false);
+    setIsTranscribingAudio(false);
     setSpeakingMessageId(null);
     setCopiedDraftId(null);
   }, [selectedClient?.client_id]);
 
   // Reset voice UI state when language changes.
   useEffect(() => {
+    voiceContextRef.current += 1;
     setSpeakingMessageId(null);
     setIsListening(false);
     setIsRecordingAudio(false);
+    setIsTranscribingAudio(false);
     setInterimText('');
   }, [language]);
 
   async function handleStartMic() {
-    if (isListening || isRecordingAudio || isSubmitting) {
+    if (isListening || isRecordingAudio || isTranscribingAudio || isSubmitting) {
       return;
     }
+    const contextAtStart = voiceContextRef.current;
     setVoiceNotice('');
     setInterimText('');
     setRawTranscriptNote('');
@@ -121,9 +142,15 @@ export function ChatPanel({
       preferMixedScriptAlternative: true,
       normalizeCodeSwitch: false,
       onInterimResult: (_interim, combined) => {
-        setInterimText(combined);
+        if (voiceContextRef.current === contextAtStart) {
+          setInterimText(combined);
+        }
       },
     });
+
+    if (voiceContextRef.current !== contextAtStart) {
+      return;
+    }
 
     setIsListening(false);
     setInterimText('');
@@ -148,9 +175,17 @@ export function ChatPanel({
   }
 
   async function handleStartCodeMixAudio() {
-    if (isRecordingAudio || isListening || isSubmitting || !onTranscribeAudio) {
+    if (isRecordingAudio || isListening || isTranscribingAudio || isSubmitting || !onTranscribeAudio) {
       return;
     }
+    if (!isPreviewMode && !selectedClient?.client_id) {
+      setVoiceNotice(
+        'Select a consented client before recording M3 Code-Mix Audio, or use Browser Mic / typed input for general questions.'
+      );
+      return;
+    }
+
+    const contextAtStart = voiceContextRef.current;
     setVoiceNotice('');
     setInterimText('');
     setRawTranscriptNote('');
@@ -160,16 +195,26 @@ export function ChatPanel({
     let capture;
     try {
       capture = await recordAudio({
+        minDurationMs: 250,
         onDurationTick: (elapsedMs) => {
-          setInterimText(`Recording audio (${(elapsedMs / 1000).toFixed(1)}s)...`);
+          if (voiceContextRef.current === contextAtStart) {
+            setInterimText(`Recording audio (${(elapsedMs / 1000).toFixed(1)}s)...`);
+          }
         },
       });
     } catch (err) {
+      if (voiceContextRef.current !== contextAtStart) {
+        return;
+      }
       setIsRecordingAudio(false);
       setInterimText('');
       if (err?.code !== 'CANCELLED') {
         setVoiceNotice(err?.message || 'Audio recording unavailable. Please type your question.');
       }
+      return;
+    }
+
+    if (voiceContextRef.current !== contextAtStart) {
       return;
     }
 
@@ -185,6 +230,9 @@ export function ChatPanel({
         languageCode: bcp47,
         clientId: selectedClient?.client_id ?? null,
       });
+      if (voiceContextRef.current !== contextAtStart) {
+        return;
+      }
       if (sttResponse?.transcript) {
         setQuestionText(sttResponse.transcript);
         setVoiceNotice(
@@ -194,12 +242,27 @@ export function ChatPanel({
         setVoiceNotice('No transcript returned. Please type your question below.');
       }
     } catch (err) {
-      setVoiceNotice(
-        err?.message ||
-          'Backend audio transcription unavailable. Try Browser Mic or type your question below.'
-      );
+      if (voiceContextRef.current !== contextAtStart) {
+        return;
+      }
+      if (err?.code === 'voice_consent_required') {
+        setVoiceNotice(
+          `${err.message} Use Browser Mic or typed input for this client.`
+        );
+      } else if (err?.code === 'voice_provider_disabled') {
+        setVoiceNotice(
+          'M3 backend ASR is disabled right now. Use Browser Mic or type your question below.'
+        );
+      } else {
+        setVoiceNotice(
+          err?.message ||
+            'Backend audio transcription unavailable. Try Browser Mic or type your question below.'
+        );
+      }
     } finally {
-      setIsTranscribingAudio(false);
+      if (voiceContextRef.current === contextAtStart) {
+        setIsTranscribingAudio(false);
+      }
     }
   }
 
@@ -274,6 +337,16 @@ export function ChatPanel({
     isTranscribingAudio ||
     isSubmitting ||
     (voiceCaps ? !voiceCaps.sttSupported : false);
+  const secureContextDiagnostic =
+    voiceCaps?.secureContextDiagnostic || audioCaps?.secureContextDiagnostic || null;
+  const codeMixNeedsClient = !isPreviewMode && !selectedClient?.client_id;
+  const ttsLangCaps = voiceCaps?.languages?.[language] || null;
+  const ttsLangHint =
+    voiceCaps && !voiceCaps.ttsSupported
+      ? 'Speech playback unsupported in this browser — responses stay visible'
+      : ttsLangCaps && !ttsLangCaps.ttsVoiceAvailable
+        ? `No ${ttsLangCaps.bcp47} voice installed — responses stay visible`
+        : null;
 
   return (
     <section className="chat-workspace" aria-label="Financial Assistant Workspace">
@@ -321,9 +394,11 @@ export function ChatPanel({
         <div className="voice-stage-header">
           <span className="section-eyebrow">Voice Section</span>
           <span className="muted-copy small">
-            {voiceCaps && !voiceCaps.sttSupported
-              ? 'Browser speech recognition unsupported here — typed input always works'
-              : 'Transcripts stay editable before sending'}
+            {secureContextDiagnostic
+              ? secureContextDiagnostic
+              : voiceCaps && !voiceCaps.sttSupported
+                ? 'Browser speech recognition unsupported here — typed input always works'
+                : ttsLangHint || 'Transcripts stay editable before sending'}
           </span>
         </div>
 
@@ -337,9 +412,11 @@ export function ChatPanel({
                 onClick={handleStartMic}
                 aria-label={`Tap to speak in ${activeLangMeta.label}`}
                 title={
-                  voiceCaps && !voiceCaps.sttSupported
-                    ? 'Browser speech recognition is unavailable; type or use audio capture.'
-                    : 'Tap to speak'
+                  secureContextDiagnostic
+                    ? secureContextDiagnostic
+                    : voiceCaps && !voiceCaps.sttSupported
+                      ? 'Browser speech recognition is unavailable; type or use audio capture.'
+                      : 'Tap to speak'
                 }
               >
                 <MicIcon size={28} />
@@ -368,9 +445,17 @@ export function ChatPanel({
                   className="secondary-btn compact-voice-btn"
                   disabled={isListening || isTranscribingAudio || isSubmitting}
                   onClick={handleStartCodeMixAudio}
-                  title="Record audio for M3 backend code-mixed ASR (/api/voice/transcribe)"
+                  title={
+                    codeMixNeedsClient
+                      ? 'Select a consented client to upload code-mix audio to /api/voice/transcribe'
+                      : 'Record audio for M3 backend code-mixed ASR (/api/voice/transcribe)'
+                  }
                 >
-                  {isTranscribingAudio ? 'Transcribing Audio...' : 'Record Code-Mix Audio'}
+                  {isTranscribingAudio
+                    ? 'Transcribing Audio...'
+                    : codeMixNeedsClient
+                      ? 'Record Code-Mix Audio (Select Client)'
+                      : 'Record Code-Mix Audio'}
                 </button>
               ) : (
                 <>
