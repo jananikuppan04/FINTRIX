@@ -8,11 +8,13 @@ structured JSON output and the ``ParsedIntent`` contract.
 
 from __future__ import annotations
 
+from datetime import date
 from enum import Enum
 from typing import Any, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from ai_engine.date_parser import extract_callback_due_date
 from ai_engine.gemini_client import GeminiClient, GeminiClientError
 from ai_engine.schemas import ParsedIntent, SupportedLanguage, normalize_language_code
 
@@ -49,7 +51,8 @@ Your job is ONLY to extract structured intent and entities into JSON matching th
   - "unknown": Ambiguous, incomplete, or out-of-scope queries where no clear intent can be determined.
 - client_name: Exact customer name mentioned in the query, or null if absent. Do NOT invent names.
 - town: Customer town/city/location mentioned in the query (e.g., Medchal), or null if absent. Do NOT invent towns.
-- draft_language: Only when a message draft language is explicitly requested or clearly implied for drafting ("en", "te", "hi", or "ta"), otherwise null.
+- draft_language: Only when a message draft language is explicitly requested or clearly implied for drafting ("en", "te", "hi", or "ta"), otherwise null. Do NOT copy the input language into draft_language unless a draft in that language is requested.
+- due_date: For "create_followup", extract the explicit callback/reminder date in ISO "YYYY-MM-DD" format (distinguishing the callback date from any insurance renewal or SIP due date), or null if no explicit callback date was specified.
 
 Supported query languages include English ("en"), Telugu ("te"), Hindi ("hi"), Tamil ("ta"), and mixed-language inputs (e.g., Telugu-English, Hindi-English, or Tamil-English). Preserve missing fields as null.
 """
@@ -83,6 +86,10 @@ class _GeminiIntentOutput(BaseModel):
         default=None,
         description="Requested draft language ('en', 'te', 'hi', 'ta'), or null.",
     )
+    due_date: Optional[str] = Field(
+        default=None,
+        description="Explicit callback due date in ISO YYYY-MM-DD format, or null.",
+    )
 
     @field_validator("draft_language", mode="before")
     @classmethod
@@ -90,6 +97,19 @@ class _GeminiIntentOutput(BaseModel):
         if value is None:
             return None
         return normalize_language_code(value)
+
+    @field_validator("due_date", mode="before")
+    @classmethod
+    def _normalize_due_date(cls, value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = str(value).strip()
+        if not cleaned or cleaned.lower() in _NULL_LIKE_VALUES:
+            return None
+        try:
+            return date.fromisoformat(cleaned).isoformat()
+        except ValueError:
+            return None
 
 
 def _validate_text(text: Any) -> str:
@@ -140,7 +160,7 @@ def _coerce_intent_output(raw_result: Any) -> _GeminiIntentOutput:
     else:
         raise IntentParseError("Gemini returned an unexpected intent payload type.")
 
-    for key in ("client_name", "town", "draft_language"):
+    for key in ("client_name", "town", "draft_language", "due_date"):
         if isinstance(payload.get(key), str):
             stripped = payload[key].strip()
             if stripped.lower() in _NULL_LIKE_VALUES:
@@ -195,9 +215,16 @@ def parse(
     )
     validated = _coerce_intent_output(raw_result)
 
+    resolved_due_date = validated.due_date
+    if validated.intent == IntentName.CREATE_FOLLOWUP:
+        extracted_due = extract_callback_due_date(safe_text)
+        if extracted_due is not None:
+            resolved_due_date = extracted_due
+
     return ParsedIntent(
         intent=validated.intent.value,
         client_name=_normalize_optional_entity(validated.client_name),
         town=_normalize_optional_entity(validated.town),
         draft_language=validated.draft_language,
+        due_date=resolved_due_date,
     )

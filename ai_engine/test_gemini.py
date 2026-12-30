@@ -14,6 +14,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import httpx
+import httpx2
 import pytest
 from google.genai import errors
 from pydantic import ValidationError
@@ -243,6 +245,126 @@ def test_smoke_test_exit_codes() -> None:
 
     sdk_mock.models.generate_content.return_value = SimpleNamespace(text="")
     assert run_smoke_test(client=client) == 1
+
+
+def test_httpx_errors_map_to_gemini_network_error_and_retry_recovers() -> None:
+    """Transient httpx timeouts and 503 ServerErrors retry cleanly without falling back."""
+    sdk_mock = MagicMock()
+    cfg = AIConfig(
+        gemini_api_key="AIzaSyFakeSecretValueForTesting12345",
+        gemini_model=DEFAULT_GEMINI_MODEL,
+    )
+    client = GeminiClient(
+        config=cfg,
+        client=sdk_mock,
+        max_retries=2,
+        retry_backoff_seconds=0.0,
+    )
+
+    sdk_mock.models.generate_content.side_effect = [
+        httpx.ReadTimeout("Transient read timeout"),
+        httpx2.ReadTimeout("Transient httpx2 read timeout"),
+        errors.ServerError(
+            503,
+            {"error": {"code": 503, "message": "Service unavailable", "status": "UNAVAILABLE"}},
+        ),
+        SimpleNamespace(text="FINTRIX AI is ready!"),
+    ]
+    client.max_retries = 3
+    assert client.generate_text(SMOKE_TEST_PROMPT) == "FINTRIX AI is ready!"
+    assert sdk_mock.models.generate_content.call_count == 4
+
+    # Permanent/quota errors must never retry.
+    sdk_mock.models.generate_content.reset_mock()
+    sdk_mock.models.generate_content.side_effect = errors.ClientError(
+        429,
+        {"error": {"code": 429, "message": "Quota exceeded", "status": "RESOURCE_EXHAUSTED"}},
+    )
+    with pytest.raises(GeminiQuotaError):
+        client.generate_text(SMOKE_TEST_PROMPT)
+    assert sdk_mock.models.generate_content.call_count == 1
+
+    # Exhausted httpx and httpx2 errors both raise GeminiNetworkError (not generic GeminiClientError).
+    client.max_retries = 2
+    for net_exc in (
+        httpx.ConnectError("Connection dropped"),
+        httpx2.ConnectError("httpx2 connection dropped"),
+    ):
+        sdk_mock.models.generate_content.reset_mock()
+        sdk_mock.models.generate_content.side_effect = net_exc
+        with pytest.raises(GeminiNetworkError):
+            client.generate_text(SMOKE_TEST_PROMPT)
+        assert sdk_mock.models.generate_content.call_count == 3
+
+
+def test_retries_respect_overall_request_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Retries cap per-attempt http_options.timeout and stop when overall deadline is exhausted."""
+    from ai_engine import gemini_client as gc
+
+    fake_now = {"t": 100.0}
+    sleeps: list[float] = []
+
+    monkeypatch.setattr(gc.time, "monotonic", lambda: fake_now["t"])
+    monkeypatch.setattr(gc.time, "sleep", lambda d: (sleeps.append(d), fake_now.__setitem__("t", fake_now["t"] + d)))
+
+    recorded_timeouts: list[int | None] = []
+
+    class FakeModels:
+        def __init__(self, handler):
+            self._handler = handler
+
+        def generate_content(self, *, model: str, contents: str, config: Any = None) -> Any:
+            http_opts = getattr(config, "http_options", None) if config is not None else None
+            recorded_timeouts.append(getattr(http_opts, "timeout", None))
+            return self._handler()
+
+    class FakeClient:
+        def __init__(self, handler):
+            self.models = FakeModels(handler)
+
+    # Case A: First attempt consumes 22s of a 30s deadline -> remaining 8s (< 10s Gemini min),
+    # so no retry is attempted and total elapsed stays within deadline.
+    calls_a = {"n": 0}
+
+    def handler_a():
+        calls_a["n"] += 1
+        fake_now["t"] += 22.0
+        raise httpx2.ReadTimeout("Slow timeout")
+
+    monkeypatch.setattr(gc.genai, "Client", lambda *a, **kw: FakeClient(handler_a))
+    client_a = GeminiClient(
+        config=AIConfig(gemini_api_key="AIzaSyFakeSecretValueForTesting12345", timeout_seconds=30.0),
+        max_retries=2,
+        retry_backoff_seconds=0.5,
+    )
+    with pytest.raises(GeminiNetworkError):
+        client_a.generate_text(SMOKE_TEST_PROMPT)
+    assert calls_a["n"] == 1
+    assert sleeps == []
+
+    # Case B: First attempt fails quickly (1.5s) -> retry caps http_options.timeout to remaining 28.0s.
+    fake_now["t"] = 200.0
+    recorded_timeouts.clear()
+    calls_b = {"n": 0}
+
+    def handler_b():
+        calls_b["n"] += 1
+        if calls_b["n"] == 1:
+            fake_now["t"] += 1.5
+            raise errors.ServerError(503, {"error": {"code": 503, "message": "Busy", "status": "UNAVAILABLE"}})
+        return SimpleNamespace(text="FINTRIX AI is ready!")
+
+    monkeypatch.setattr(gc.genai, "Client", lambda *a, **kw: FakeClient(handler_b))
+    client_b = GeminiClient(
+        config=AIConfig(gemini_api_key="AIzaSyFakeSecretValueForTesting12345", timeout_seconds=30.0),
+        max_retries=2,
+        retry_backoff_seconds=0.5,
+    )
+    assert client_b.generate_text(SMOKE_TEST_PROMPT) == "FINTRIX AI is ready!"
+    assert calls_b["n"] == 2
+    assert sleeps == [0.5]
+    assert recorded_timeouts[0] is None
+    assert recorded_timeouts[1] == 28000
 
 
 if __name__ == "__main__":

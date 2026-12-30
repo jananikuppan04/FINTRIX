@@ -6,6 +6,7 @@ M3 (Backend), and M2/M5 (Frontend/Voice) without adding breaking required fields
 
 from __future__ import annotations
 
+from datetime import date
 from enum import Enum
 from typing import List, Optional
 
@@ -101,6 +102,10 @@ class ParsedIntent(BaseModel):
         default=None,
         description="Optional requested language for a drafted follow-up message.",
     )
+    due_date: Optional[str] = Field(
+        default=None,
+        description="Optional explicit callback/follow-up ISO date (YYYY-MM-DD).",
+    )
 
     @field_validator("draft_language", mode="before")
     @classmethod
@@ -108,6 +113,16 @@ class ParsedIntent(BaseModel):
         if value is None:
             return None
         return normalize_language_code(value)  # type: ignore[arg-type]
+
+    @field_validator("due_date", mode="before")
+    @classmethod
+    def _normalize_due_date(cls, value: object) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = str(value).strip()
+        if not cleaned or cleaned.lower() in {"null", "none", "na", "n/a", "unscheduled"}:
+            return None
+        return date.fromisoformat(cleaned).isoformat()
 
 
 class AIResponse(BaseModel):

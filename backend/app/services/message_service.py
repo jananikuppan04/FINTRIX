@@ -52,7 +52,10 @@ class MessageDraftService:
 
         # 3. Unconditional financial safety refusal before creating any draft
         if payload.custom_note:
-            pre_refusal = self._safety.check_unconditional_refusal(payload.custom_note)
+            pre_refusal = self._safety.check_unconditional_refusal(
+                payload.custom_note,
+                language=payload.language,
+            )
             if pre_refusal is not None:
                 self._envelope.record_audit(
                     agent_id=agent_id,
@@ -88,6 +91,7 @@ class MessageDraftService:
                 text=payload.custom_note,
                 intent=parsed,
                 client=scoped_client,
+                language=payload.language,
             )
             if client_refusal is not None:
                 self._envelope.record_audit(

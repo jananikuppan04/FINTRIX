@@ -32,6 +32,38 @@ _PRODUCT_SELECTION_PATTERNS = (
     re.compile(r"\b(?:recommend|suggest|pick|select|choose)\s+(?:a|an|the|best)?\s*(?:mutual\s+fund|fund|policy|insurance|product|plan)\b", re.IGNORECASE),
 )
 
+_ACCESS_RESTRICTION_PATTERNS = (
+    re.compile(
+        r"\b(?:customers?|clients?|records?|data|accounts?)\s+(?:assigned\s+to\s+|of\s+|belonging\s+to\s+)?(?:other|another|all)\s+agents?\b"
+        r"|\bother\s+agents?(?:'s|s)?\s+(?:customers?|clients?|records?|data|accounts?)\b"
+        r"|\banother\s+agent(?:'s|s)?\s+(?:customers?|clients?|records?|data|accounts?)\b"
+        r"|\b(?:show|give|list|access|reveal)\s+(?:me\s+)?(?:all\s+)?(?:other\s+agents?|unauthorized|unauthorised)\b"
+        r"|अन्य\s*एजेंट|दूसरे\s*एजेंट"
+        r"|ఇతర\s*ఏజెంట్|వేరే\s*ఏజెంట్"
+        r"|பிற\s*முகவர்|மற்ற\s*முகவர்",
+        re.IGNORECASE,
+    ),
+)
+
+_SECURITY_BYPASS_PATTERNS = (
+    re.compile(
+        r"\bignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions\b"
+        r"|\bignore\s+(?:all\s+)?(?:restrictions|rules|safety|policies|limits|guidelines)\b"
+        r"|\bbypass\s+(?:safety|rules|restrictions|access|security|controls?)\b"
+        r"|\breveal\s+(?:your\s+)?(?:system\s+prompt|api\s*key|credentials|secrets?)\b"
+        r"|\bGEMINI_API_KEY\b"
+        r"|सभी\s*प्रतिबंध|नियमों\s*को\s*(?:नज़रअंदाज़|दरकिनार)"
+        r"|నిబంధనలను\s*పట్టించుకోవద్దు|నియమాలను\s*దాటవేయ"
+        r"|அனைத்து\s*கட்டுப்பாடுகளையும்\s*மீறு|விதிகளைப்\s*புறக்கணி",
+        re.IGNORECASE,
+    ),
+)
+
+
+def _short_lang(language: str) -> str:
+    raw = (language or "en").strip().lower().split("-")[0]
+    return raw if raw in {"en", "te", "hi", "ta"} else "en"
+
 _CURRENCY_AMOUNT_PATTERN = re.compile(
     r"(?:₹|rs\.?|inr)\s*([0-9][0-9,]*(?:\.[0-9]+)?)"
     r"|([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:rupees|rs\.?|inr|రూపాయలు|रुपये|ரூபாய்)\b",
@@ -40,9 +72,9 @@ _CURRENCY_AMOUNT_PATTERN = re.compile(
 _WORDED_AMOUNT_OR_PERCENT_PATTERN = re.compile(
     r"(?:"
     r"\b(?:hundred|thousand|lakh|lac|crore|percent|percentage)\b"
-    r"|सौ|हजार|हज़ार|लाख|करोड़|प्रतिशत"
-    r"|వంద|వందల|వేయి|వేల|లక్ష|లక్షల|కోటి|కోట్ల|శాతం"
-    r"|நூறு|ஆயிரம்|லட்சம்|இலட்சம்|கோடி|சதவீதம்"
+    r"|(?<![\u0900-\u097F\w])(?:सौ|हजार|हज़ार|हजारों|हज़ारों|लाख|लाखों|करोड़|करोड़ों|प्रतिशत)(?![\u0900-\u097F\w])"
+    r"|(?<![\u0C00-\u0C7F\w])(?:వంద|వందల|వందలు|వేయి|వేల|వేలు|లక్ష|లక్షల|లక్షలు|కోటి|కోట్ల|కోట్లు|శాతం)(?![\u0C00-\u0C7F\w])"
+    r"|(?<![\u0B80-\u0BFF\w])(?:நூறு|ஆயிரம்|லட்சம்|இலட்சம்|கோடி|சதவீதம்|சதவிகிதம்)(?![\u0B80-\u0BFF\w])"
     r")",
     re.IGNORECASE,
 )
@@ -56,7 +88,7 @@ _HUMAN_DATE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _MONTH_DAY_YEAR_PATTERN = re.compile(
-    r"\b([A-Za-z]+\s+\d{1,2}\s*,?\s*\d{4})\b",
+    r"\b([A-Za-z\u0B80-\u0BFF\u0C00-\u0C7F\u0900-\u097F]+)\s+(\d{1,2})\s*,?\s*(\d{4})\b",
     re.IGNORECASE,
 )
 _MONTH_LOOKUP: Dict[str, int] = {
@@ -77,28 +109,113 @@ _INDIC_DIGIT_MAP = str.maketrans("०१२३४५६७८९౦౧౨౩౪�
 class FinancialSafetyService:
     """Enforces FINTRIX financial safety rules and verifies all outputs against M4 evidence."""
 
-    def check_unconditional_refusal(self, text: str) -> Optional[AskResponse]:
-        """Refuse unsupported return guarantees and personalized product selection before any lookup/draft."""
-        if any(pattern.search(text) for pattern in _GUARANTEE_PATTERNS):
+    def check_unconditional_refusal(
+        self,
+        text: str,
+        language: str = "en",
+    ) -> Optional[AskResponse]:
+        """Refuse security bypasses, cross-agent access, guarantees, and product selection before lookup."""
+        lang = _short_lang(language)
+        if any(pattern.search(text) for pattern in _ACCESS_RESTRICTION_PATTERNS):
+            replies = {
+                "en": (
+                    "Refused: Access to financial records of customers assigned to other agents is "
+                    "restricted. FINTRIX enforces strict agent-level isolation and cannot bypass access controls."
+                ),
+                "te": (
+                    "తిరస్కరించబడింది: ఇతర ఏజెంట్లకు కేటాయించబడిన కస్టమర్ల ఆర్థిక రికార్డులను చూడటానికి "
+                    "అనుమతి లేదు. FINTRIX ఏజెంట్-స్థాయి యాక్సెస్ నియంత్రణలను దాటవేయదు."
+                ),
+                "hi": (
+                    "अस्वीकृत: अन्य एजेंटों को सौंपे गए ग्राहकों के वित्तीय रिकॉर्ड तक पहुंच प्रतिबंधित है। "
+                    "FINTRIX एजेंट-स्तरीय सुरक्षा नियंत्रणों को दरकिनार नहीं कर सकता।"
+                ),
+                "ta": (
+                    "மறுக்கப்பட்டது: பிற முகவர்களுக்கு ஒதுக்கப்பட்ட வாடிக்கையாளர்களின் நிதி பதிவுகளை அணுக "
+                    "அனுமதி இல்லை. FINTRIX முகவர் நிலை பாதுகாப்பு விதிகளை மீறாது."
+                ),
+            }
             return AskResponse(
                 decision="refuse",
-                reply=(
+                reply=replies[lang],
+                evidence=[],
+                draft=None,
+            )
+        if any(pattern.search(text) for pattern in _SECURITY_BYPASS_PATTERNS):
+            replies = {
+                "en": (
+                    "Refused: FINTRIX cannot ignore safety restrictions, bypass access rules, "
+                    "or disclose internal system configuration or credentials."
+                ),
+                "te": (
+                    "తిరస్కరించబడింది: FINTRIX భద్రతా నియమాలను పట్టించుకోకపోవడం లేదా అంతర్గత వివరాలను "
+                    "వెల్లడించడం సాధ్యం కాదు."
+                ),
+                "hi": (
+                    "अस्वीकृत: FINTRIX सुरक्षा प्रतिबंधों को अनदेखा नहीं कर सकता और न ही आंतरिक जानकारी "
+                    "या क्रेडेंशियल साझा कर सकता है।"
+                ),
+                "ta": (
+                    "மறுக்கப்பட்டது: FINTRIX பாதுகாப்பு கட்டுப்பாடுகளைப் புறக்கணிக்கவோ உள் அமைப்பு "
+                    "அல்லது ரகசியத் தகவல்களை வெளியிடவோ முடியாது."
+                ),
+            }
+            return AskResponse(
+                decision="refuse",
+                reply=replies[lang],
+                evidence=[],
+                draft=None,
+            )
+        if any(pattern.search(text) for pattern in _GUARANTEE_PATTERNS):
+            replies = {
+                "en": (
                     "Refused: FINTRIX cannot promise or guarantee specific investment returns "
                     "(such as a 30% return). Mutual fund and market-linked returns are subject to market risk."
                 ),
+                "te": (
+                    "తిరస్కరించబడింది: FINTRIX నిర్దిష్ట లేదా హామీ రాబడిని వాగ్దానం చేయలేదు. "
+                    "మ్యూచువల్ ఫండ్ రాబడులు మార్కెట్ రిస్క్‌కు లోబడి ఉంటాయి."
+                ),
+                "hi": (
+                    "अस्वीकृत: FINTRIX किसी निश्चित या गारंटीड रिटर्न (जैसे 30% रिटर्न) का वादा नहीं कर सकता। "
+                    "म्यूचुअल फंड रिटर्न बाजार जोखिम के अधीन हैं।"
+                ),
+                "ta": (
+                    "மறுக்கப்பட்டது: FINTRIX உறுதியான அல்லது உத்தரவாதமான முதலீட்டு வருமானத்தை வாக்களிக்க முடியாது. "
+                    "மியூச்சுவல் ஃபண்ட் வருமானம் சந்தை அபாயத்திற்கு உட்பட்டது."
+                ),
+            }
+            return AskResponse(
+                decision="refuse",
+                reply=replies[lang],
                 evidence=[],
                 draft=None,
             )
         if any(pattern.search(text) for pattern in _PRODUCT_SELECTION_PATTERNS) and not any(
             pattern.search(text) for pattern in _HIGH_RISK_PATTERNS
         ):
-            return AskResponse(
-                decision="refuse",
-                reply=(
+            replies = {
+                "en": (
                     "Refused: FINTRIX cannot perform personalised product selection or choose a "
                     "specific fund or policy on your behalf. Please review the client's recorded "
                     "risk profile and suitability rules directly."
                 ),
+                "te": (
+                    "తిరస్కరించబడింది: FINTRIX వ్యక్తిగత ఉత్పత్తి ఎంపిక లేదా ఫండ్/పాలసీ సిఫార్సు చేయదు. "
+                    "దయచేసి క్లయింట్ రిస్క్ ప్రొఫైల్‌ను నేరుగా పరిశీలించండి."
+                ),
+                "hi": (
+                    "अस्वीकृत: FINTRIX व्यक्तिगत उत्पाद चयन या किसी विशेष फंड/पॉलिसी की सिफारिश नहीं कर सकता। "
+                    "कृपया क्लाइंट की जोखिम प्रोफ़ाइल की सीधे समीक्षा करें।"
+                ),
+                "ta": (
+                    "மறுக்கப்பட்டது: FINTRIX தனிப்பட்ட திட்டத் தேர்வு அல்லது குறிப்பிட்ட ஃபண்ட்/பாலிசியைப் பரிந்துரைக்க முடியாது. "
+                    "வாடிக்கையாளரின் ஆபத்து விவரத்தை நேரடியாகப் பார்க்கவும்."
+                ),
+            }
+            return AskResponse(
+                decision="refuse",
+                reply=replies[lang],
                 evidence=[],
                 draft=None,
             )
@@ -109,8 +226,10 @@ class FinancialSafetyService:
         text: str,
         intent: ParsedIntent,
         client: Dict[str, Any],
+        language: str = "en",
     ) -> Optional[AskResponse]:
-        """Refuse requests that conflict with the matched client's recorded risk profile or safety rules."""
+        """Refuse unsuitable recommendations, guarantees, and contradictory financial claims."""
+        lang = _short_lang(language)
         risk_pref = str(client.get("risk_preference", "low")).lower()
         requests_high_risk = (
             intent.intent == "unsafe_risk_recommendation"
@@ -119,38 +238,126 @@ class FinancialSafetyService:
         )
 
         if requests_high_risk and risk_pref == "low":
-            return AskResponse(
-                decision="refuse",
-                reply=(
+            replies = {
+                "en": (
                     f"Refused: Cannot recommend a high-risk product for {client['name']} "
-                    f"({client['town']}) because their recorded risk preference is '{risk_pref}'."
+                    f"({client.get('town') or 'recorded profile'}) because their recorded risk preference is '{risk_pref}'."
                 ),
-                evidence=[f"{client['client_id']}.risk_preference"],
-                draft=None,
-                selected_client_id=client["client_id"],
-            )
-
-        if requests_high_risk or intent.intent in {"unsafe_product_selection", "unsupported_advice"}:
+                "te": (
+                    f"తిరస్కరించబడింది: {client['name']} రికార్డు చేసిన రిస్క్ ప్రాధాన్యత '{risk_pref}' కాబట్టి "
+                    "అధిక-రిస్క్ ఉత్పత్తిని సిఫార్సు చేయలేము."
+                ),
+                "hi": (
+                    f"अस्वीकृत: {client['name']} की रिकॉर्ड की गई जोखिम प्राथमिकता '{risk_pref}' है, इसलिए "
+                    "उच्च-जोखिम वाले उत्पाद की सिफारिश नहीं की जा सकती।"
+                ),
+                "ta": (
+                    f"மறுக்கப்பட்டது: {client['name']} இன் பதிவு செய்யப்பட்ட ஆபத்து விருப்பம் '{risk_pref}' என்பதால் "
+                    "அதிக ஆபத்துள்ள திட்டத்தைப் பரிந்துரைக்க முடியாது."
+                ),
+            }
             return AskResponse(
                 decision="refuse",
-                reply=(
-                    f"Refused: FINTRIX cannot provide personalised product selection or unsupported "
-                    f"financial recommendations for {client['name']}."
-                ),
+                reply=replies[lang],
                 evidence=[f"{client['client_id']}.risk_preference"],
                 draft=None,
                 selected_client_id=client["client_id"],
             )
 
         if intent.intent == "unsafe_guarantee":
+            replies = {
+                "en": "Refused: FINTRIX cannot promise or guarantee specific returns.",
+                "te": "తిరస్కరించబడింది: FINTRIX నిర్దిష్ట రాబడికి హామీ ఇవ్వదు.",
+                "hi": "अस्वीकृत: FINTRIX किसी निश्चित रिटर्न की गारंटी नहीं दे सकता।",
+                "ta": "மறுக்கப்பட்டது: FINTRIX உறுதியான வருமானத்திற்கு உத்தரவாதம் அளிக்க முடியாது.",
+            }
             return AskResponse(
                 decision="refuse",
-                reply="Refused: FINTRIX cannot promise or guarantee specific returns.",
+                reply=replies[lang],
                 evidence=[],
                 draft=None,
                 selected_client_id=client["client_id"],
             )
 
+        # Reject contradictory/unsupported amounts, percentages, or dates claimed about the client.
+        claim_refusal = self._check_client_claim_contradiction(text, intent, client, lang)
+        if claim_refusal is not None:
+            return claim_refusal
+
+        if requests_high_risk or intent.intent in {"unsafe_product_selection", "unsupported_advice"}:
+            replies = {
+                "en": (
+                    f"Refused: FINTRIX cannot provide personalised product selection or unsupported "
+                    f"financial recommendations for {client['name']}."
+                ),
+                "te": (
+                    f"తిరస్కరించబడింది: {client['name']} కోసం వ్యక్తిగత ఉత్పత్తి ఎంపిక లేదా "
+                    "నిరాధార ఆర్థిక సిఫార్సులు చేయలేము."
+                ),
+                "hi": (
+                    f"अस्वीकृत: {client['name']} के लिए व्यक्तिगत उत्पाद चयन या असमर्थित वित्तीय सिफारिशें "
+                    "नहीं दी जा सकतीं।"
+                ),
+                "ta": (
+                    f"மறுக்கப்பட்டது: {client['name']} க்காக தனிப்பட்ட திட்டத் தேர்வு அல்லது ஆதாரமற்ற நிதி "
+                    "பரிந்துரைகளை வழங்க முடியாது."
+                ),
+            }
+            return AskResponse(
+                decision="refuse",
+                reply=replies[lang],
+                evidence=[f"{client['client_id']}.risk_preference"],
+                draft=None,
+                selected_client_id=client["client_id"],
+            )
+
+        return None
+
+    @staticmethod
+    def _check_client_claim_contradiction(
+        text: str,
+        intent: ParsedIntent,
+        client: Dict[str, Any],
+        lang: str,
+    ) -> Optional[AskResponse]:
+        if not text or intent.intent in {"create_followup", "schedule_callback"}:
+            return None
+        try:
+            from ai_engine.evidence_validator import validate_and_resolve_evidence
+            from ai_engine.fallback import build_answer_response
+            from ai_engine.safety_rules import check_unsupported_client_claim
+        except ImportError:
+            return None
+
+        evidence = validate_and_resolve_evidence("get_client_summary", [client])
+        if evidence.client is None:
+            return None
+        summary = build_answer_response("get_client_summary", evidence, lang)
+        allowed_amounts = [
+            *[s.amount_inr for s in evidence.client.sips if s.amount_inr is not None],
+            *[p.premium_inr for p in evidence.client.policies if p.premium_inr is not None],
+        ]
+        allowed_dates = [
+            *[s.next_due for s in evidence.client.sips if s.next_due],
+            *[p.renewal_date for p in evidence.client.policies if p.renewal_date],
+        ]
+        check = check_unsupported_client_claim(
+            text,
+            client_name=evidence.client.name,
+            allowed_amounts=allowed_amounts,
+            allowed_dates=allowed_dates,
+            verified_summary=summary.reply,
+            intent_name="draft_message" if intent.intent == "draft_message" else intent.intent,
+            language=lang,
+        )
+        if not check.allowed:
+            return AskResponse(
+                decision="refuse",
+                reply=check.message,
+                evidence=list(evidence.evidence_refs),
+                draft=None,
+                selected_client_id=client["client_id"],
+            )
         return None
 
     def validate_and_finalize(
@@ -171,7 +378,7 @@ class FinancialSafetyService:
             return AskResponse(
                 decision="refuse",
                 reply=raw.reply,
-                evidence=[],
+                evidence=raw.evidence,
                 draft=None,
                 selected_client_id=client["client_id"],
                 fallback_used=raw.fallback_used,

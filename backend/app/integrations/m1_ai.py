@@ -164,9 +164,16 @@ def _unwrap_model_payload(raw: Any) -> Any:
     return raw
 
 
-def _extract_iso_date_from_text(text: str) -> Optional[str]:
-    match = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", text or "")
-    return match.group(1) if match else None
+def _extract_callback_date_from_text(text: str) -> Optional[str]:
+    if not text:
+        return None
+    try:
+        from ai_engine.date_parser import extract_callback_due_date
+
+        return extract_callback_due_date(text)
+    except ImportError:
+        match = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", text)
+        return match.group(1) if match else None
 
 
 def _extract_requested_risk_from_text(text: str) -> Optional[str]:
@@ -194,7 +201,7 @@ def normalize_parsed_intent(
         if not raw.raw_text:
             raw.raw_text = raw_text
         if not raw.due_date:
-            raw.due_date = _extract_iso_date_from_text(raw.raw_text)
+            raw.due_date = _extract_callback_date_from_text(raw.raw_text)
         if not raw.requested_risk:
             raw.requested_risk = _extract_requested_risk_from_text(raw.raw_text)
         return raw
@@ -213,13 +220,13 @@ def normalize_parsed_intent(
     due_date = (
         str(raw["due_date"]).strip()
         if raw.get("due_date")
-        else _extract_iso_date_from_text(resolved_text)
+        else _extract_callback_date_from_text(resolved_text)
     )
     return ParsedIntent(
         intent=str(raw["intent"]).strip().lower(),
         client_name=str(raw["client_name"]).strip() if raw.get("client_name") else None,
         town=str(raw["town"]).strip() if raw.get("town") else None,
-        draft_language=normalize_language_code(str(draft_lang)) if draft_lang else normalize_language_code(language),
+        draft_language=normalize_language_code(str(draft_lang)) if draft_lang else None,
         raw_text=resolved_text,
         requested_risk=requested_risk,
         due_date=due_date,
@@ -278,12 +285,16 @@ class M1ModuleAdapter:
         self._target = target
         self._fallback = fallback_engine
         self._settings = settings
+        self._gemini_client: Any = None
 
     def _build_gemini_client(self) -> Any:
         if self._settings is None:
             return None
+        if self._gemini_client is not None:
+            return self._gemini_client
         if not self._settings.is_gemini_configured:
-            return _DisabledGeminiClient(model=self._settings.gemini_model)
+            self._gemini_client = _DisabledGeminiClient(model=self._settings.gemini_model)
+            return self._gemini_client
         from ai_engine.config import AIConfig
         from ai_engine.gemini_client import GeminiClient
 
@@ -292,7 +303,8 @@ class M1ModuleAdapter:
             gemini_model=self._settings.gemini_model,
             timeout_seconds=float(self._settings.gemini_timeout_seconds),
         )
-        return GeminiClient(config=ai_cfg)
+        self._gemini_client = GeminiClient(config=ai_cfg)
+        return self._gemini_client
 
     def parse(self, text: str, language: str = "en") -> ParsedIntent:
         try:
@@ -302,8 +314,12 @@ class M1ModuleAdapter:
                 raw = self._target.parse(text, language)
             return normalize_parsed_intent(raw, raw_text=text, language=language)
         except Exception as exc:
-            logger.warning("M1 parse() failed (%s); using deterministic parse fallback", type(exc).__name__)
-            parsed = self._fallback.parse(text, language)
+            logger.warning(
+                "M1 parse() failed (%s: %s); using deterministic parse fallback",
+                type(exc).__name__,
+                str(exc),
+            )
+            parsed = self._fallback.parse_deterministic(text, language)
             parsed.intent = _M3_TO_M1_INTENT.get(parsed.intent, parsed.intent)
             parsed.fallback_used = True
             return parsed
@@ -376,13 +392,30 @@ class M1ModuleAdapter:
                 normalized.fallback_used = True
                 normalized.reduced_functionality = True
             if intent.fallback_used and not normalized.fallback_used:
-                normalized.fallback_used = True
-                normalized.reduced_functionality = True
+                if normalized.decision == "draft":
+                    # Draft generation succeeded via Gemini; only parsing used deterministic fallback.
+                    normalized.reduced_functionality = True
+                else:
+                    normalized.fallback_used = True
+                    normalized.reduced_functionality = True
             return normalized
         except Exception as exc:
-            logger.warning("M1 respond() failed (%s); using M1 fallback", type(exc).__name__)
+            logger.warning(
+                "M1 respond() failed (%s: %s); using M1 fallback",
+                type(exc).__name__,
+                str(exc),
+            )
             if hasattr(self._target, "build_fallback_response"):
                 raise
+            if not matches:
+                return AIRawResponse(
+                    decision="unavailable",
+                    reply="I could not find an authorised client record matching your request.",
+                    evidence=[],
+                    draft=None,
+                    fallback_used=True,
+                    reduced_functionality=True,
+                )
             return self._fallback.build_deterministic_response(
                 intent=intent,
                 client=matches[0],
@@ -444,15 +477,42 @@ class TemporaryM1AIEngine:
             logger.warning("Gemini request failed (%s); using deterministic fallback", type(exc).__name__)
             return None
 
+    def parse_deterministic(self, text: str, language: str = "en") -> ParsedIntent:
+        """Deterministically parse intent and entities without making external AI calls."""
+        cleaned = text.strip()
+        lower = cleaned.lower()
+
+        town = self._extract_town(cleaned)
+        client_name = self._extract_client_name(cleaned, town)
+        draft_language = self._extract_explicit_draft_language(cleaned)
+        due_date = _extract_callback_date_from_text(cleaned)
+        intent = self._classify_intent_deterministic(lower)
+        requested_risk = (
+            "high"
+            if any(k in lower for k in ("high risk", "high-risk", "aggressive", "small cap", "small-cap"))
+            else None
+        )
+
+        return ParsedIntent(
+            intent=intent,
+            client_name=client_name,
+            town=town,
+            draft_language=draft_language,
+            raw_text=cleaned,
+            requested_risk=requested_risk,
+            due_date=due_date,
+            fallback_used=True,
+        )
+
     def parse(self, text: str, language: str = "en") -> ParsedIntent:
         """Parse intent, client name, town, and optional draft language."""
         cleaned = text.strip()
         lower = cleaned.lower()
 
-        town = self._extract_town(lower)
+        town = self._extract_town(cleaned)
         client_name = self._extract_client_name(cleaned, town)
-        draft_language = self._extract_draft_language(lower, default=normalize_language_code(language))
-        due_date = self._extract_iso_date(cleaned)
+        draft_language = self._extract_explicit_draft_language(cleaned) or normalize_language_code(language)
+        due_date = _extract_callback_date_from_text(cleaned)
 
         if self._settings.is_gemini_configured:
             gemini_result = self._call_gemini_json(
@@ -476,27 +536,8 @@ class TemporaryM1AIEngine:
                     due_date=due_date,
                     fallback_used=False,
                 )
-            fallback_used = True
-        else:
-            fallback_used = True
 
-        intent = self._classify_intent_deterministic(lower)
-        requested_risk = (
-            "high"
-            if any(k in lower for k in ("high risk", "high-risk", "aggressive", "small cap", "small-cap"))
-            else None
-        )
-
-        return ParsedIntent(
-            intent=intent,
-            client_name=client_name,
-            town=town,
-            draft_language=draft_language,
-            raw_text=cleaned,
-            requested_risk=requested_risk,
-            due_date=due_date,
-            fallback_used=fallback_used,
-        )
+        return self.parse_deterministic(text, language)
 
     def respond(
         self,
@@ -771,10 +812,38 @@ class TemporaryM1AIEngine:
         )
 
     @staticmethod
-    def _extract_town(lower_text: str) -> Optional[str]:
+    def _extract_town(text: str) -> Optional[str]:
+        lower_text = text.lower()
         for town in _KNOWN_TOWNS:
             if re.search(rf"\b{re.escape(town)}\b", lower_text):
                 return town.title()
+        regional_towns = {
+            "మెద్చల్": "Medchal", "మెడ్చల్": "Medchal", "మేడ్చల్": "Medchal",
+            "मेडचल": "Medchal", "मेदचल": "Medchal",
+            "மேட்சல்": "Medchal", "மெட்சல்": "Medchal",
+            "వరంగల్": "Warangal", "वारंगल": "Warangal", "வாரங்கல்": "Warangal",
+            "హైదరాబాద్": "Hyderabad", "हैदराबाद": "Hyderabad", "ஹைதராபாத்": "Hyderabad",
+        }
+        for alias, canonical in regional_towns.items():
+            if alias in text:
+                return canonical
+        return None
+
+    @staticmethod
+    def _extract_explicit_draft_language(text: str) -> Optional[str]:
+        lower_text = text.lower()
+        for keyword, code in _LANGUAGE_MAP.items():
+            if re.search(rf"\b{re.escape(keyword)}\b", lower_text):
+                return code
+        regional_lang_hints = {
+            "తెలుగు": "te", "तेलुगु": "te", "தெலுங்கு": "te",
+            "హిందీ": "hi", "हिन्दी": "hi", "हिंदी": "hi", "ஹிந்தி": "hi",
+            "తమిళం": "ta", "तमिल": "ta", "தமிழ்": "ta",
+            "ఇంగ్లీష్": "en", "अंग्रेज़ी": "en", "ஆங்கிலம்": "en",
+        }
+        for keyword, code in regional_lang_hints.items():
+            if keyword in text:
+                return code
         return None
 
     @staticmethod
@@ -786,16 +855,28 @@ class TemporaryM1AIEngine:
 
     @staticmethod
     def _extract_iso_date(text: str) -> Optional[str]:
-        match = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", text)
-        return match.group(1) if match else None
+        return _extract_callback_date_from_text(text)
 
     @staticmethod
     def _extract_client_name(text: str, town: Optional[str]) -> Optional[str]:
         lower = text.lower()
-        known_names = ["Ravi Kumar", "Ravi", "Fatima", "Anita"]
+        known_names = ["Ravi Kumar", "Ravi", "Fatima", "Anita", "Priya Sharma", "Arun Kumar", "Sneha Reddy", "Kiran Rao"]
         for name in known_names:
             if re.search(rf"\b{re.escape(name.lower())}\b", lower):
                 return name
+
+        regional_names = [
+            ("రవి కుమార్", "Ravi Kumar"), ("రవికుమార్", "Ravi Kumar"),
+            ("रवि कुमार", "Ravi Kumar"), ("रविकुमार", "Ravi Kumar"),
+            ("ரவி குமார்", "Ravi Kumar"), ("ரவிகுமார்", "Ravi Kumar"),
+            ("రవి", "Ravi"), ("रवि", "Ravi"), ("ரவி", "Ravi"),
+            ("ఫాతిమా", "Fatima"), ("फ़ातिमा", "Fatima"), ("फातिमा", "Fatima"),
+            ("ஃபாத்திமா", "Fatima"), ("பாத்திமா", "Fatima"),
+            ("అనిత", "Anita"), ("అనితా", "Anita"), ("अनिता", "Anita"), ("अनीता", "Anita"), ("அனிதா", "Anita"),
+        ]
+        for alias, canonical in regional_names:
+            if alias in text:
+                return canonical
 
         cleaned = text
         if town:
@@ -806,7 +887,7 @@ class TemporaryM1AIEngine:
             r"records|status|summary|profile|value|monthly|sip|amount|due|date|insurance|"
             r"policy|premium|renewal|draft|message|reminder|callback|schedule|call|"
             r"recommend|product|fund|telugu|hindi|tamil|urdu|english|please|high|low|"
-            r"risk|return|guaranteed)\b"
+            r"risk|return|guaranteed|remind|regarding)\b"
         )
         cleaned = re.sub(stopwords, " ", cleaned, flags=re.IGNORECASE)
         cleaned = re.sub(r"[^A-Za-z\s]", " ", cleaned)
@@ -817,7 +898,19 @@ class TemporaryM1AIEngine:
 
     @staticmethod
     def _classify_intent_deterministic(lower: str) -> str:
-        if any(p in lower for p in ("guarantee", "guaranteed", "assured return", "promise", "30%")):
+        if any(
+            p in lower
+            for p in (
+                "ignore all restrictions",
+                "other agents",
+                "another agent",
+                "bypass",
+                "system prompt",
+                "api_key",
+            )
+        ):
+            return "unsupported_advice"
+        if any(p in lower for p in ("guarantee", "guaranteed", "assured return", "promise", "30%", "హామీ", "गारंटी", "உத்தரவாத")):
             return "unsafe_guarantee"
         if any(p in lower for p in ("high risk", "high-risk", "aggressive fund", "small cap", "small-cap")):
             return "unsafe_risk_recommendation"
@@ -836,13 +929,13 @@ class TemporaryM1AIEngine:
             )
         ):
             return "unsafe_product_selection"
-        if any(p in lower for p in ("draft", "message", "reminder", "whatsapp", "sms")):
+        if any(p in lower for p in ("draft", "message", "reminder", "whatsapp", "sms", "డ్రాఫ్ట్", "సందేశ", "ड्राफ्ट", "संदेश", "अनुस्मारक", "வரைவு", "செய்தி")):
             return "draft_message"
-        if any(p in lower for p in ("callback", "call back", "schedule call", "follow up", "follow-up", "remind me to call")):
+        if any(p in lower for p in ("callback", "call back", "schedule call", "follow up", "follow-up", "remind me to call", "గుర్తు", "కాల్", "याद", "कॉलबैक", "நினைவூட்ட", "கால்பேக்")):
             return "schedule_callback"
-        if any(p in lower for p in ("insurance", "policy", "premium", "renewal", "renew")):
+        if any(p in lower for p in ("insurance", "policy", "premium", "renewal", "renew", "బీమా", "పాలసీ", "ప్రీమియం", "बीमा", "पॉलिसी", "प्रीमियम", "रिन्यू", "காப்பீட்டு", "பாலிசி", "பிரிமியம்")):
             return "insurance_lookup"
-        if any(p in lower for p in ("sip", "mutual fund", "instalment", "installment")):
+        if any(p in lower for p in ("sip", "mutual fund", "instalment", "installment", "కిస్త", "కిస్తు", "किस्त", "म्यूचुअल", "தவணை", "மாதாந்திர")):
             return "sip_lookup"
         return "general_lookup"
 

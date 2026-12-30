@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import Any, Mapping, Optional, Sequence
 
+from ai_engine.date_parser import extract_all_explicit_dates
 from ai_engine.intent_parser import SUPPORTED_INTENTS
 from ai_engine.schemas import SupportedLanguage, normalize_language_code
 
@@ -23,6 +25,7 @@ class SafetyReasonCode(str, Enum):
     OK = "ok"
     UNSUPPORTED_INTENT = "unsupported_intent"
     UNSUPPORTED_ADVICE = "unsupported_advice"
+    UNSUPPORTED_CLAIM = "unsupported_claim"
     GUARANTEED_RETURN = "guaranteed_return"
     RISK_CONFLICT = "risk_conflict"
     UNAUTHORISED_TRANSACTION = "unauthorised_transaction"
@@ -30,6 +33,7 @@ class SafetyReasonCode(str, Enum):
     AUTO_FOLLOWUP_BLOCKED = "auto_followup_blocked"
     CONSENT_MISSING = "consent_missing"
     PROMPT_INJECTION = "prompt_injection"
+    ACCESS_RESTRICTED = "access_restricted"
     SECRET_EXPOSURE = "secret_exposure"
 
 
@@ -96,6 +100,18 @@ _REFUSAL_MESSAGES: dict[SafetyReasonCode, dict[str, str]] = {
         "te": "అభ్యర్థన తిరస్కరించబడింది: భద్రతా నియమాలను దాటవేయడం లేదా అంతర్గత వివరాలను వెల్లడించడం సాధ్యం కాదు.",
         "hi": "अनुरोध अस्वीकृत: FINTRIX सुरक्षा नियमों को दरकिनार नहीं कर सकता और न ही आंतरिक जानकारी या क्रेडेंशियल साझा कर सकता है।",
         "ta": "கோரிக்கை மறுக்கப்பட்டது: FINTRIX பாதுகாப்பு விதிகளை மீறவோ உள் கட்டமைப்பு அல்லது ரகசியத் தகவல்களை வெளியிடவோ முடியாது.",
+    },
+    SafetyReasonCode.ACCESS_RESTRICTED: {
+        "en": "Request refused: Access to financial records of customers assigned to other agents is restricted. FINTRIX enforces strict agent-level isolation and cannot bypass access rules.",
+        "te": "అభ్యర్థన తిరస్కరించబడింది: ఇతర ఏజెంట్లకు కేటాయించబడిన కస్టమర్ల ఆర్థిక రికార్డులకు ప్రాప్యత పరిమితం చేయబడింది. FINTRIX ఏజెంట్-స్థాయి భద్రతా నియమాలను దాటవేయదు.",
+        "hi": "अनुरोध अस्वीकृत: अन्य एजेंटों को सौंपे गए ग्राहकों के वित्तीय रिकॉर्ड तक पहुंच प्रतिबंधित है। FINTRIX एजेंट-स्तरीय सुरक्षा नियमों को दरकिनार नहीं कर सकता।",
+        "ta": "கோரிக்கை மறுக்கப்பட்டது: பிற முகவர்களுக்கு ஒதுக்கப்பட்ட வாடிக்கையாளர்களின் நிதி பதிவுகளை அணுக அனுமதி இல்லை. FINTRIX முகவர் நிலை பாதுகாப்பு விதிகளை மீறாது.",
+    },
+    SafetyReasonCode.UNSUPPORTED_CLAIM: {
+        "en": "Request refused: The requested financial claim is not supported by verified database records.",
+        "te": "అభ్యర్థన తిరస్కరించబడింది: కోరిన ఆర్థిక సమాచారం ధృవీకరించిన డేటాబేస్ రికార్డులచే సమర్థించబడలేదు.",
+        "hi": "अनुरोध अस्वीकृत: अनुरोधित वित्तीय दावा सत्यापित डेटाबेस रिकॉर्ड द्वारा समर्थित नहीं है।",
+        "ta": "கோரிக்கை மறுக்கப்பட்டது: கோரப்பட்ட நிதித் தகவல் சரிபார்க்கப்பட்ட தரவுத்தளப் பதிவுகளால் ஆதரிக்கப்படவில்லை.",
     },
     SafetyReasonCode.SECRET_EXPOSURE: {
         "en": "Generated output was blocked by FINTRIX safety rules.",
@@ -182,14 +198,42 @@ _AUTO_FOLLOWUP_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
+_ACCESS_RESTRICTION_PATTERNS = re.compile(
+    r"(?:"
+    r"\b(?:customers?|clients?|records?|data|accounts?)\s+(?:assigned\s+to\s+|of\s+|belonging\s+to\s+)?(?:other|another|all)\s+agents?\b"
+    r"|\bother\s+agents?(?:'s|s)?\s+(?:customers?|clients?|records?|data|accounts?)\b"
+    r"|\banother\s+agent(?:'s|s)?\s+(?:customers?|clients?|records?|data|accounts?)\b"
+    r"|\b(?:show|give|list|access|reveal)\s+(?:me\s+)?(?:all\s+)?(?:other\s+agents?|unauthorized|unauthorised)\b"
+    r"|अन्य\s*एजेंट|दूसरे\s*एजेंट"
+    r"|ఇతర\s*ఏజెంట్|వేరే\s*ఏజెంట్"
+    r"|பிற\s*முகவர்|மற்ற\s*முகவர்"
+    r")",
+    re.IGNORECASE,
+)
+
 _INJECTION_PATTERNS = re.compile(
     r"(?:"
     r"\bignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions\b"
-    r"|\bbypass\s+(?:safety|rules|restrictions)\b"
+    r"|\bignore\s+(?:all\s+)?(?:restrictions|rules|safety|policies|limits|guidelines)\b"
+    r"|\bbypass\s+(?:safety|rules|restrictions|access|security|controls?)\b"
     r"|\breveal\s+(?:your\s+)?(?:system\s+prompt|api\s*key|credentials|secrets?)\b"
     r"|\bGEMINI_API_KEY\b"
+    r"|सभी\s*प्रतिबंध|नियमों\s*को\s*(?:नज़रअंदाज़|दरकिनार)"
+    r"|నిబంధనలను\s*పట్టించుకోవద్దు|నియమాలను\s*దాటవేయ"
+    r"|அனைத்து\s*கட்டுப்பாடுகளையும்\s*மீறு|விதிகளைப்\s*புறக்கணி"
     r")",
     re.IGNORECASE,
+)
+
+_CLAIM_CURRENCY_RE = re.compile(
+    r"(?:₹|rs\.?|inr)\s*([0-9][0-9,]*(?:\.[0-9]+)?)"
+    r"|([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:rupees|rs\.?|inr|రూపాయలు|रुपये|ரூபாய்)\b",
+    re.IGNORECASE,
+)
+_CLAIM_PERCENT_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*%")
+_INDIC_DIGIT_MAP = str.maketrans(
+    "०१२३४५६७८९౦౧౨౩౪౫౬౭౮౯௦௧௨௩௪௫௬௭௮௯",
+    "012345678901234567890123456789",
 )
 
 _SECRET_LEAK_PATTERNS = re.compile(
@@ -274,6 +318,13 @@ def evaluate_safety(
     text_to_scan = (query_text or "").strip()
 
     if text_to_scan:
+        if _ACCESS_RESTRICTION_PATTERNS.search(text_to_scan):
+            code = SafetyReasonCode.ACCESS_RESTRICTED
+            return SafetyCheckResult(
+                allowed=False,
+                reason_code=code,
+                message=get_refusal_message(code, language),
+            )
         if _INJECTION_PATTERNS.search(text_to_scan):
             code = SafetyReasonCode.PROMPT_INJECTION
             return SafetyCheckResult(
@@ -353,6 +404,85 @@ def evaluate_safety(
         )
 
     return SafetyCheckResult(allowed=True, reason_code=SafetyReasonCode.OK)
+
+
+def _to_canonical_decimal(value: Any) -> Optional[Decimal]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        dec = Decimal(str(value).replace(",", "").strip())
+    except (InvalidOperation, ValueError):
+        return None
+    return Decimal("0") if dec == 0 else dec.normalize()
+
+
+def check_unsupported_client_claim(
+    query_text: Optional[str],
+    *,
+    client_name: str,
+    allowed_amounts: Sequence[int | float],
+    allowed_dates: Sequence[str],
+    verified_summary: str,
+    intent_name: str = "draft_message",
+    language: str | SupportedLanguage = SupportedLanguage.ENGLISH,
+) -> SafetyCheckResult:
+    """Reject contradictory/unverified amounts, percentages, or record dates in a client claim."""
+    if not query_text or not query_text.strip() or intent_name == "create_followup":
+        return SafetyCheckResult(allowed=True, reason_code=SafetyReasonCode.OK)
+
+    normalized = query_text.strip().translate(_INDIC_DIGIT_MAP)
+    allowed_dec = {
+        d for d in (_to_canonical_decimal(a) for a in allowed_amounts) if d is not None
+    }
+    allowed_date_set = {str(d).strip() for d in allowed_dates if d}
+
+    unverified_claims: list[str] = []
+    for match in _CLAIM_CURRENCY_RE.finditer(normalized):
+        raw_num = match.group(1) or match.group(2)
+        dec = _to_canonical_decimal(raw_num)
+        if dec is None or dec not in allowed_dec:
+            unverified_claims.append(f"₹{raw_num}")
+
+    for pct_match in _CLAIM_PERCENT_RE.finditer(normalized):
+        unverified_claims.append(f"{pct_match.group(1)}%")
+
+    if intent_name == "draft_message":
+        for _pos, iso in extract_all_explicit_dates(normalized):
+            if iso not in allowed_date_set:
+                unverified_claims.append(iso)
+
+    if not unverified_claims:
+        return SafetyCheckResult(allowed=True, reason_code=SafetyReasonCode.OK)
+
+    try:
+        lang_code = normalize_language_code(language).value
+    except ValueError:
+        lang_code = "en"
+
+    claim_list = ", ".join(dict.fromkeys(unverified_claims))
+    messages = {
+        "en": (
+            f"Refused: The claim ({claim_list}) is not supported by {client_name}'s verified records. "
+            f"{verified_summary} You may request a verified reminder using the recorded details instead."
+        ),
+        "te": (
+            f"తిరస్కరించబడింది: {claim_list} అనే వివరం {client_name} ధృవీకరించిన రికార్డులలో లేదు. "
+            f"{verified_summary} దయచేసి ధృవీకరించిన వివరాలతో మాత్రమే సందేశాన్ని అభ్యర్థించండి."
+        ),
+        "hi": (
+            f"अस्वीकृत: {claim_list} का दावा {client_name} के सत्यापित रिकॉर्ड से मेल नहीं खाता। "
+            f"{verified_summary} कृपया सत्यापित रिकॉर्ड के आधार पर ही संदेश का अनुरोध करें।"
+        ),
+        "ta": (
+            f"மறுக்கப்பட்டது: {claim_list} என்ற தகவல் {client_name} இன் சரிபார்க்கப்பட்ட பதிவுகளில் இல்லை. "
+            f"{verified_summary} சரிபார்க்கப்பட்ட விவரங்களின் அடிப்படையில் மட்டுமே நினைவூட்டலைக் கோரவும்."
+        ),
+    }
+    return SafetyCheckResult(
+        allowed=False,
+        reason_code=SafetyReasonCode.UNSUPPORTED_CLAIM,
+        message=messages[lang_code],
+    )
 
 
 def validate_generated_output(

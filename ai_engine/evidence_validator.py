@@ -100,9 +100,9 @@ _RUPEE_OR_PERCENT_RE = re.compile(
 _WORDED_AMOUNT_OR_PERCENT_RE = re.compile(
     r"(?:"
     r"\b(?:hundred|thousand|lakh|lac|crore|percent|percentage)\b"
-    r"|सौ|हजार|हज़ार|लाख|करोड़|प्रतिशत"
-    r"|వంద|వందల|వేయి|వేల|లక్ష|లక్షల|కోటి|కోట్ల|శాతం"
-    r"|நூறு|ஆயிரம்|லட்சம்|இலட்சம்|கோடி|சதவீதம்"
+    r"|(?<![\u0900-\u097F\w])(?:सौ|हजार|हज़ार|हजारों|हज़ारों|लाख|लाखों|करोड़|करोड़ों|प्रतिशत)(?![\u0900-\u097F\w])"
+    r"|(?<![\u0C00-\u0C7F\w])(?:వంద|వందల|వందలు|వేయి|వేల|వేలు|లక్ష|లక్షల|లక్షలు|కోటి|కోట్ల|కోట్లు|శాతం)(?![\u0C00-\u0C7F\w])"
+    r"|(?<![\u0B80-\u0BFF\w])(?:நூறு|ஆயிரம்|லட்சம்|இலட்சம்|கோடி|சதவீதம்|சதவிகிதம்)(?![\u0B80-\u0BFF\w])"
     r")",
     re.IGNORECASE,
 )
@@ -111,7 +111,7 @@ _LOCALIZED_DATE_RE = re.compile(
     r"\b(\d{1,2})\s+([A-Za-z\u0B80-\u0BFF\u0C00-\u0C7F\u0900-\u097F]+)\s*,?\s*(\d{4})\b"
 )
 _MONTH_DAY_YEAR_RE = re.compile(
-    r"\b([A-Za-z]+)\s+(\d{1,2})\s*,?\s*(\d{4})\b"
+    r"\b([A-Za-z\u0B80-\u0BFF\u0C00-\u0C7F\u0900-\u097F]+)\s+(\d{1,2})\s*,?\s*(\d{4})\b"
 )
 _MONTH_LOOKUP: dict[str, int] = {
     "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3,
