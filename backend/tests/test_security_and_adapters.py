@@ -508,3 +508,77 @@ def test_m1_and_m4_adapters_dict_compatibility(tmp_path: Path) -> None:
         assert body["decision"] == "answer"
         assert "₹5,000" in body["reply"]
         assert body["evidence"] == ["SIP001.amount_inr"]
+
+
+def test_client_consent_preserved_during_profile_update(client: TestClient) -> None:
+    headers = auth_headers(client, "ag1", "ag1-test-password")
+
+    # New clients must not receive messaging consent by default.
+    created = client.post(
+        "/api/clients",
+        headers=headers,
+        json={
+            "name": "Consent Test Client",
+            "town": "Chennai",
+            "risk_preference": "low",
+            "preferred_language": "ur",
+        },
+    )
+    assert created.status_code == 201
+    client_id = created.json()["client_id"]
+    assert created.json()["messaging_consent"] is False
+    assert created.json()["preferred_language"] == "ur"
+
+    # Updating profile details must preserve denied consent.
+    updated = client.put(
+        f"/api/clients/{client_id}",
+        headers=headers,
+        json={"town": "Kanchipuram"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["town"] == "Kanchipuram"
+    assert updated.json()["messaging_consent"] is False
+    assert updated.json()["preferred_language"] == "ur"
+
+    # Explicit consent changes must be reflected in the response.
+    granted = client.put(
+        f"/api/clients/{client_id}",
+        headers=headers,
+        json={"messaging_consent": True},
+    )
+    assert granted.status_code == 200
+    assert granted.json()["messaging_consent"] is True
+
+    # Profile-only updates must also preserve granted consent.
+    updated = client.put(
+        f"/api/clients/{client_id}",
+        headers=headers,
+        json={"town": "Madurai"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["messaging_consent"] is True
+
+    # Explicit revocation must be reflected in detail and list APIs.
+    revoked = client.put(
+        f"/api/clients/{client_id}",
+        headers=headers,
+        json={"messaging_consent": False},
+    )
+    assert revoked.status_code == 200
+    assert revoked.json()["messaging_consent"] is False
+
+    detail = client.get(
+        f"/api/clients/{client_id}",
+        headers=headers,
+    )
+    assert detail.status_code == 200
+    assert detail.json()["messaging_consent"] is False
+
+    listing = client.get("/api/clients", headers=headers)
+    assert listing.status_code == 200
+    record = next(
+        item for item in listing.json()["clients"]
+        if item["client_id"] == client_id
+    )
+    assert record["messaging_consent"] is False
+    assert record["preferred_language"] == "ur"

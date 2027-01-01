@@ -43,9 +43,17 @@ class ClientService:
         self._db = db
         self._envelope = envelope or ActionSafetyEnvelope(db)
 
+    def _client_summary(self, agent_id, row) -> ClientSummary:
+        consent = self._db.get_client_consent(
+            agent_id, row["client_id"]
+        )
+        summary = to_client_summary(row)
+        summary.messaging_consent = consent["messaging_consent"]
+        return summary
+
     def list_assigned_clients(self, agent_id: str) -> ClientListResponse:
         rows = self._db.list_clients(agent_id=agent_id)
-        clients = [to_client_summary(row) for row in rows]
+        clients = [self._client_summary(agent_id, row) for row in rows]
         return ClientListResponse(agent_id=agent_id, count=len(clients), clients=clients)
 
     def get_assigned_client(self, agent_id: str, client_id: str) -> ClientSummary:
@@ -54,7 +62,7 @@ class ClientService:
             client_id=client_id,
             operation="get_client",
         )
-        return to_client_summary(row)
+        return self._client_summary(agent_id, row)
 
     def create_assigned_client(self, agent_id: str, payload: CreateClientRequest) -> ClientSummary:
         self._envelope.verify_agent_assignment(
@@ -82,7 +90,7 @@ class ClientService:
             decision="allow",
             reason_code="client_created",
         )
-        return to_client_summary(row)
+        return self._client_summary(agent_id, row)
 
     def update_assigned_client(
         self,
@@ -132,7 +140,7 @@ class ClientService:
             decision="allow",
             reason_code="client_updated",
         )
-        return to_client_summary(row or existing)
+        return self._client_summary(agent_id, row or existing)
 
     def list_sips(self, agent_id: str, client_id: Optional[str] = None) -> SIPListResponse:
         if client_id is not None:

@@ -44,6 +44,7 @@ class ClientSummary(BaseModel):
     town: Optional[str] = None
     risk_preference: str = "low"
     preferred_language: str = "en"
+    messaging_consent: bool = False
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
     sip_records: List[SIPRecord] = Field(default_factory=list)
@@ -65,7 +66,7 @@ class CreateClientRequest(BaseModel):
     town: str = Field(..., min_length=2, max_length=80)
     risk_preference: RiskPreference = "low"
     preferred_language: SupportedLanguage = "en"
-    messaging_consent: bool = True
+    messaging_consent: bool = False
     agent_id: Optional[str] = Field(default=None, max_length=32)
 
     @field_validator("name", "town")

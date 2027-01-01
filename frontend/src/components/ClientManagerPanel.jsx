@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { LANGUAGE_OPTIONS } from './ChatPanel.jsx';
 
+const CLIENT_LANGUAGE_OPTIONS = [
+  ...LANGUAGE_OPTIONS,
+  { code: 'ur', label: 'Urdu · اردو (ur)' },
+];
+
 const RISK_OPTIONS = [
   { value: 'low', label: 'Low Risk' },
   { value: 'moderate', label: 'Moderate Risk' },
@@ -20,7 +25,7 @@ export function ClientManagerPanel({
   const [town, setTown] = useState('');
   const [riskPreference, setRiskPreference] = useState('low');
   const [preferredLanguage, setPreferredLanguage] = useState('en');
-  const [messagingConsent, setMessagingConsent] = useState(true);
+  const [messagingConsent, setMessagingConsent] = useState(false);
 
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState('');
@@ -33,13 +38,13 @@ export function ClientManagerPanel({
       setTown(selectedClient.town || '');
       setRiskPreference(selectedClient.risk_preference || 'low');
       setPreferredLanguage(selectedClient.preferred_language || 'en');
-      setMessagingConsent(true);
+      setMessagingConsent(selectedClient.messaging_consent === true);
     } else if (formMode === 'create') {
       setName('');
       setTown('');
       setRiskPreference('low');
       setPreferredLanguage('en');
-      setMessagingConsent(true);
+      setMessagingConsent(false);
     }
   }, [formMode, selectedClient?.client_id]);
 
@@ -87,7 +92,9 @@ export function ClientManagerPanel({
           town: cleanTown,
           risk_preference: riskPreference,
           preferred_language: preferredLanguage,
-          messaging_consent: messagingConsent,
+          ...(messagingConsent !== selectedClient.messaging_consent
+            ? { messaging_consent: messagingConsent }
+            : {}),
         });
         setFormSuccess(`Updated profile for ${updated.name} (${updated.client_id}).`);
       }
@@ -215,7 +222,7 @@ export function ClientManagerPanel({
                     onChange={(e) => setPreferredLanguage(e.target.value)}
                     disabled={isSaving}
                   >
-                    {LANGUAGE_OPTIONS.map((opt) => (
+                    {CLIENT_LANGUAGE_OPTIONS.map((opt) => (
                       <option key={opt.code} value={opt.code}>
                         {opt.label}
                       </option>
