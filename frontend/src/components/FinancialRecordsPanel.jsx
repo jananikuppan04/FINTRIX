@@ -53,8 +53,8 @@ export function FinancialRecordsPanel({
 
   const title = isSip ? 'SIP Records' : 'Insurance Policies';
   const subtitle = isSip
-    ? 'Agent-scoped mutual fund Systematic Investment Plans (GET /api/sip)'
-    : 'Agent-scoped client insurance policies and renewal dates (GET /api/insurance)';
+    ? 'View and manage your clients SIP records'
+    : 'View client insurance policies and upcoming renewals';
 
   return (
     <section className="panel-card" aria-label={title}>

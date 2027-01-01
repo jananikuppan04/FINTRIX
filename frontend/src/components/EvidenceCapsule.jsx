@@ -2,62 +2,71 @@ import { useMemo, useState } from 'react';
 import { ChevronIcon, ShieldCheckIcon } from './Icons.jsx';
 
 function parseEvidenceItem(rawEvidence, client) {
-  const text = String(rawEvidence || '').trim();
-  const dotIndex = text.indexOf('.');
-  const recordId = dotIndex > 0 ? text.slice(0, dotIndex) : text;
-  const fieldName = dotIndex > 0 ? text.slice(dotIndex + 1) : null;
+  const raw = String(rawEvidence || '').trim();
+  const dotIndex = raw.indexOf('.');
+  const recordId = dotIndex > 0 ? raw.slice(0, dotIndex) : raw;
+  const fieldName = dotIndex > 0 ? raw.slice(dotIndex + 1) : null;
 
-  let sourceLabel = fieldName ? `${recordId} (${fieldName})` : text;
+  let sourceName = recordId;
   let updatedDate = null;
   let createdDate = null;
 
   if (client) {
-    const sip = client.sip_records?.find((s) => s.sip_id === recordId);
+    const sip = client.sip_records?.find((r) => r.sip_id === recordId);
+    const policy = client.insurance_policies?.find((r) => r.policy_id === recordId);
+
     if (sip) {
-      sourceLabel = `${sip.fund_name || 'SIP Record'} · ${fieldName || 'sip_records'}`;
+      sourceName = sip.fund_name || 'SIP Record';
       updatedDate = sip.updated_at ?? null;
       createdDate = sip.created_at ?? null;
-    } else {
-      const policy = client.insurance_policies?.find((p) => p.policy_id === recordId);
-      if (policy) {
-        sourceLabel = `${policy.policy_name || 'Insurance Policy'} · ${fieldName || 'insurance_policies'}`;
-        updatedDate = policy.updated_at ?? null;
-        createdDate = policy.created_at ?? null;
-      } else if (client.client_id === recordId) {
-        sourceLabel = `Client Profile (${client.name}) · ${fieldName || 'record'}`;
-        updatedDate = client.updated_at ?? null;
-        createdDate = client.created_at ?? null;
-      }
+    } else if (policy) {
+      sourceName = policy.policy_name || 'Insurance Policy';
+      updatedDate = policy.updated_at ?? null;
+      createdDate = policy.created_at ?? null;
+    } else if (client.client_id === recordId) {
+      sourceName = `Client Profile (${client.name})`;
+      updatedDate = client.updated_at ?? null;
+      createdDate = client.created_at ?? null;
     }
   }
 
-  return {
-    raw: text,
-    recordId,
-    sourceLabel,
-    updatedDate,
-    createdDate,
-  };
+  return { raw, recordId, fieldName, sourceName, updatedDate, createdDate };
 }
 
 export function EvidenceCapsule({ evidence, decision, client }) {
   const [expanded, setExpanded] = useState(false);
 
   const items = useMemo(() => {
-    if (!Array.isArray(evidence)) {
-      return [];
-    }
-    return evidence.map((entry) => parseEvidenceItem(entry, client));
+    if (!Array.isArray(evidence)) return [];
+
+    const unique = [...new Set(
+      evidence.map((entry) => String(entry || '').trim()).filter(Boolean)
+    )];
+
+    return unique.map((entry) => parseEvidenceItem(entry, client));
   }, [evidence, client]);
 
-  if (items.length === 0) {
-    return null;
-  }
+  const groups = useMemo(() => {
+    const grouped = new Map();
 
-  const isVerified = decision === 'answer' || decision === 'draft' || decision === 'confirm';
-  const capsuleLabel = isVerified
-    ? `Evidence Capsule (${items.length} verified source${items.length === 1 ? '' : 's'})`
-    : `Referenced Record${items.length === 1 ? '' : 's'} (${items.length})`;
+    for (const item of items) {
+      if (!grouped.has(item.recordId)) {
+        grouped.set(item.recordId, { ...item, references: [] });
+      }
+      grouped.get(item.recordId).references.push(item);
+    }
+
+    return [...grouped.values()];
+  }, [items]);
+
+  if (!items.length) return null;
+
+  const isVerified =
+    decision === 'answer' || decision === 'draft' || decision === 'confirm';
+
+  const label = isVerified ? 'Evidence Capsule' : 'Referenced Evidence';
+  const recordLabel = `${groups.length} record${groups.length === 1 ? '' : 's'}`;
+  const referenceLabel = `${items.length} reference${items.length === 1 ? '' : 's'}`;
 
   return (
     <div className={`evidence-capsule ${isVerified ? 'verified' : 'unverified'}`}>
@@ -71,13 +80,16 @@ export function EvidenceCapsule({ evidence, decision, client }) {
           <span className={`evidence-icon ${isVerified ? 'verified' : 'neutral'}`}>
             <ShieldCheckIcon verified={isVerified} />
           </span>
-          <span className="evidence-title">{capsuleLabel}</span>
+          <span className="evidence-title">
+            {label} · {recordLabel} · {referenceLabel}
+          </span>
         </span>
+
         <span className="evidence-toggle-right">
           <span className="evidence-chips-inline">
-            {items.map((item) => (
-              <code key={item.raw} className="evidence-chip">
-                {item.recordId}
+            {groups.map((group) => (
+              <code key={group.recordId} className="evidence-chip">
+                {group.recordId}
               </code>
             ))}
           </span>
@@ -87,29 +99,34 @@ export function EvidenceCapsule({ evidence, decision, client }) {
 
       {expanded && (
         <div className="evidence-details">
-          {items.map((item) => (
-            <div key={item.raw} className="evidence-row-detail">
-              <div>
-                <span className="detail-label">Record ID:</span>{' '}
-                <code className="evidence-chip">{item.recordId}</code>
+          {groups.map((group) => (
+            <div key={group.recordId} className="evidence-row-detail">
+              <div className="record-detail-head">
+                <strong>{group.sourceName}</strong>
+                <code className="evidence-chip">{group.recordId}</code>
               </div>
-              <div>
-                <span className="detail-label">Source:</span> <span>{item.sourceLabel}</span>
+
+              <span className="detail-label">Supporting references</span>
+
+              <div className="evidence-chips-inline">
+                {group.references.map((item) => (
+                  <code key={item.raw} className="evidence-chip">
+                    {item.fieldName || item.raw}
+                  </code>
+                ))}
               </div>
-              {item.updatedDate ? (
-                <div>
-                  <span className="detail-label">Updated Date:</span> <span>{item.updatedDate}</span>
+
+              {group.updatedDate ? (
+                <div className="muted-copy small">
+                  Updated: {group.updatedDate}
                 </div>
-              ) : item.createdDate ? (
-                <div>
-                  <span className="detail-label">Recorded Date:</span>{' '}
-                  <span>{item.createdDate}</span>{' '}
-                  <span className="muted-copy small">(No separate update timestamp)</span>
+              ) : group.createdDate ? (
+                <div className="muted-copy small">
+                  Recorded: {group.createdDate}
                 </div>
               ) : (
-                <div>
-                  <span className="detail-label">Timestamp:</span>{' '}
-                  <span className="muted-copy">Unavailable in source record</span>
+                <div className="muted-copy small">
+                  Timestamp unavailable
                 </div>
               )}
             </div>

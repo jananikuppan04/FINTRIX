@@ -1,3 +1,4 @@
+import { AuraNavIcon } from './components/AuraNavIcon.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cancelListening, cancelRecording, stopSpeaking } from '@voice/index.js';
 import {
@@ -1101,12 +1102,45 @@ export default function App() {
             aria-current={activeTab === tab.id ? 'page' : undefined}
             onClick={() => handleSwitchTab(tab.id)}
           >
-            {tab.label}
+            <AuraNavIcon tab={tab.id} />
+            <span className="aura-nav-label">{tab.label}</span>
           </button>
         ))}
       </nav>
 
       <main className="workspace-grid">
+        <section className="aura-overview" aria-label="Workspace summary">
+          <div className="aura-stat">
+            <div>
+              <span className="aura-stat-label">Assigned clients</span>
+              <strong className="aura-stat-value">
+                {clientsLoading ? '…' : clientsError ? '—' : clients.length}
+              </strong>
+            </div>
+            <AuraNavIcon tab="clients" />
+          </div>
+
+          <div className="aura-stat">
+            <div>
+              <span className="aura-stat-label">Scheduled tasks</span>
+              <strong className="aura-stat-value">
+                {tasksLoading ? '…' : tasksError ? '—' : tasks.length}
+              </strong>
+            </div>
+            <AuraNavIcon tab="history" />
+          </div>
+
+          <div className="aura-stat aura-client-context">
+            <div>
+              <span className="aura-stat-label">Active client</span>
+              <strong className="aura-context-name">
+                {selectedClient ? selectedClient.name : 'No client selected'}
+              </strong>
+            </div>
+            <AuraNavIcon tab="assistant" />
+          </div>
+        </section>
+
         <div className="sidebar-stack">
           <ClientList
             clients={clients}

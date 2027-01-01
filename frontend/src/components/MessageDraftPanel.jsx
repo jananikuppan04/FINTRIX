@@ -114,7 +114,7 @@ export function MessageDraftPanel({
         <div>
           <h2>Message Draft Studio</h2>
           <p className="muted-copy small">
-            Generate evidence-grounded client reminder drafts (POST /api/messages/draft). Drafts require manual review and are never sent automatically.
+            Prepare personalized reminders using verified client records. Drafts require manual review and are never sent automatically.
           </p>
         </div>
       </div>

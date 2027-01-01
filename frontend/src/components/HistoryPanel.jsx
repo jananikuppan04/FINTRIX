@@ -24,7 +24,7 @@ export function HistoryPanel({
         <div>
           <h2>Activity & Interaction History</h2>
           <p className="muted-copy small">
-            Agent-scoped compliance audit trail (GET /api/history). No raw audio or customer secrets are stored here.
+            Review your activity, decisions and approved actions. No raw audio or customer secrets are stored here.
           </p>
         </div>
         <div className="panel-actions-row">

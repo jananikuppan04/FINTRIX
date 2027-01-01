@@ -21,6 +21,17 @@ export function LoginPanel({
 
   return (
     <main className="login-shell">
+      <section className="aura-login-intro">
+        <div className="aura-login-art" aria-hidden="true">
+          <div className="aura-login-orb"></div>
+        </div>
+        <div className="aura-login-content">
+          <h2>Financial intelligence, in your language.</h2>
+          <p>Verified client records, multilingual assistance and smarter follow-ups.</p>
+          <p>English · தமிழ் · हिन्दी · తెలుగు</p>
+        </div>
+      </section>
+
       <section className="login-card" aria-labelledby="login-heading">
         <div className="login-brand-bar">
           <BrandLockup size={34} onDark showSubtitle />

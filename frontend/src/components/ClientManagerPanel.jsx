@@ -109,7 +109,7 @@ export function ClientManagerPanel({
     <section className="panel-card" aria-label="Client Management">
       <div className="panel-header-row">
         <div>
-          <h2>Client Directory & Profile</h2>
+          <h2>Client Directory</h2>
           <p className="muted-copy small">
             View assigned client details, add new clients, or update existing client profiles.
           </p>
@@ -162,7 +162,7 @@ export function ClientManagerPanel({
         <form className="crud-form-card" onSubmit={handleSubmit}>
           <h3>
             {formMode === 'create'
-              ? 'Create Assigned Client (POST /api/clients)'
+              ? 'Add a client'
               : selectedClient
                 ? `Edit ${selectedClient.name} (${selectedClient.client_id})`
                 : 'Select a Client to Edit'}
@@ -266,7 +266,7 @@ export function ClientManagerPanel({
         </form>
 
         <div className="quick-pick-card">
-          <h3>Quick Select Client ({clients.length})</h3>
+          <h3>Select a client ({clients.length})</h3>
           {clients.length === 0 ? (
             <div className="state-box">No clients assigned yet.</div>
           ) : (
