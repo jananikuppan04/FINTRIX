@@ -1,0 +1,2102 @@
+
+/* FINTRIX AURA V2 — Original frosted-glass workspace */
+
+:root {
+  --glass-canvas:
+    radial-gradient(ellipse at 8% 0%, #fff0d7 0%, transparent 42%),
+    radial-gradient(ellipse at 95% 30%, #dce5f3 0%, transparent 45%),
+    #edeef1;
+  --glass-surface: rgba(255, 255, 255, .63);
+  --glass-inset: rgba(255, 255, 255, .48);
+  --glass-stroke: rgba(255, 255, 255, .85);
+  --glass-shadow: 0 12px 36px rgba(44, 48, 65, .07);
+  --glass-subtle: rgba(65, 72, 88, .08);
+  --glass-accent: #946824;
+}
+
+[data-theme="dark"] {
+  --glass-canvas:
+    radial-gradient(ellipse at 8% 0%, #35302a 0%, transparent 38%),
+    radial-gradient(ellipse at 90% 32%, #232e43 0%, transparent 48%),
+    #12151c;
+  --glass-surface: rgba(34, 38, 47, .70);
+  --glass-inset: rgba(255, 255, 255, .055);
+  --glass-stroke: rgba(255, 255, 255, .12);
+  --glass-shadow: 0 12px 36px rgba(0, 0, 0, .18);
+  --glass-subtle: rgba(255, 255, 255, .08);
+  --glass-accent: #dfbf86;
+}
+
+body {
+  background: var(--glass-canvas);
+  min-height: 100vh;
+}
+
+.aura-glass-shell {
+  display: grid;
+  grid-template-columns: 194px minmax(0, 1fr);
+  grid-template-areas: none;
+  align-items: start;
+  gap: 16px;
+  padding: 16px;
+  width: 100%;
+  max-width: 1800px;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+
+.aura-glass-shell.aura-nav-collapsed {
+  grid-template-columns: 78px minmax(0, 1fr);
+}
+
+.aura-glass-shell .topbar,
+.aura-glass-shell .dev-preview-banner {
+  grid-area: auto;
+  grid-column: 1 / -1;
+}
+
+.aura-glass-shell .topbar,
+.aura-glass-shell .workspace-nav,
+.aura-glass-shell .aura-stat,
+.aura-glass-shell .panel-card,
+.aura-glass-shell .pulse-panel,
+.glass-welcome,
+.glass-metric,
+.glass-surface {
+  background: var(--glass-surface);
+  border: 1px solid var(--glass-stroke);
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(24px) saturate(135%);
+  -webkit-backdrop-filter: blur(24px) saturate(135%);
+  border-radius: 20px;
+}
+
+.aura-glass-shell .topbar {
+  position: sticky;
+  top: 12px;
+  z-index: 20;
+}
+
+.aura-glass-shell .workspace-nav {
+  grid-area: auto;
+  grid-column: 1;
+  position: sticky;
+  top: 110px;
+  left: auto;
+  width: auto;
+  max-width: none;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.aura-glass-shell .nav-tab-btn,
+.glass-collapse-btn {
+  width: 100%;
+  min-height: 46px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+}
+
+.glass-collapse-btn {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.glass-collapse-btn > span:first-child {
+  font-size: 24px;
+  width: 20px;
+  text-align: center;
+}
+
+.aura-nav-collapsed .workspace-nav .aura-nav-label {
+  display: none;
+}
+
+.aura-nav-collapsed .workspace-nav button {
+  justify-content: center;
+}
+
+.aura-glass-shell .workspace-grid {
+  grid-area: auto;
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: none;
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+
+.aura-glass-shell .workspace-grid.context-open {
+  grid-template-columns: minmax(0, 1fr) 300px;
+}
+
+.aura-glass-shell .aura-overview {
+  grid-area: auto;
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
+.aura-glass-shell .main-stage {
+  grid-area: auto;
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+}
+
+.aura-glass-shell .sidebar-stack {
+  grid-area: auto;
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+}
+
+.context-closed .sidebar-stack {
+  display: none;
+}
+
+.glass-context-action {
+  font-size: 12px;
+  color: var(--glass-accent);
+}
+
+.aura-glass-shell .aura-client-context {
+  cursor: pointer;
+  text-align: left;
+  color: inherit;
+}
+
+.aura-glass-shell .client-card,
+.aura-glass-shell .ledger-card,
+.aura-glass-shell .ledger-form,
+.aura-glass-shell .voice-hero {
+  background: var(--glass-inset);
+}
+
+.glass-home {
+  display: grid;
+  gap: 16px;
+}
+
+.glass-welcome {
+  padding: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.glass-welcome h1 {
+  font-size: clamp(25px, 3vw, 40px);
+  letter-spacing: -.045em;
+  margin: 7px 0;
+}
+
+.glass-welcome p {
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.glass-date {
+  font-size: 13px;
+}
+
+.glass-home-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.glass-metric {
+  padding: 20px;
+  display: grid;
+  gap: 10px;
+}
+
+.glass-metric span {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.glass-metric strong {
+  font-size: 34px;
+  letter-spacing: -.04em;
+}
+
+.glass-attention strong {
+  color: var(--glass-accent);
+}
+
+.glass-home-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.glass-surface {
+  padding: 22px;
+  min-width: 0;
+}
+
+.glass-surface h2 {
+  font-size: 18px;
+  letter-spacing: -.025em;
+  margin: 0 0 15px;
+}
+
+.glass-section-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.glass-section-heading h2 {
+  margin: 0;
+}
+
+.glass-quick-action,
+.glass-priority-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--glass-subtle);
+}
+
+.glass-quick-action {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-bottom: 1px solid var(--glass-subtle);
+  cursor: pointer;
+}
+
+.glass-quick-action > span:nth-child(2),
+.glass-priority-row > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.glass-quick-action small,
+.glass-priority-row p {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 12px;
+  margin: 5px 0 0;
+}
+
+.glass-quick-action > svg,
+.glass-priority-badge {
+  color: var(--glass-accent);
+}
+
+.glass-priority-badge {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.glass-quick-action:hover,
+.glass-collapse-btn:hover {
+  background: var(--glass-subtle);
+}
+
+@media (max-width: 1100px) {
+  .aura-glass-shell,
+  .aura-glass-shell.aura-nav-collapsed {
+    grid-template-columns: 78px minmax(0, 1fr);
+  }
+
+  .aura-glass-shell .workspace-nav .aura-nav-label {
+    display: none;
+  }
+
+  .aura-glass-shell .workspace-nav button {
+    justify-content: center;
+  }
+
+  .aura-glass-shell .workspace-grid.context-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .context-open .sidebar-stack {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .context-open .main-stage {
+    grid-row: 3;
+  }
+}
+
+@media (max-width: 768px) {
+  .aura-glass-shell,
+  .aura-glass-shell.aura-nav-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 10px;
+  }
+
+  .aura-glass-shell .topbar {
+    position: relative;
+    top: auto;
+  }
+
+  .aura-glass-shell .workspace-nav {
+    grid-column: 1;
+    flex-direction: row;
+    overflow-x: auto;
+    position: sticky;
+    top: 8px;
+    z-index: 10;
+  }
+
+  .aura-glass-shell .workspace-nav .glass-collapse-btn {
+    display: none;
+  }
+
+  .aura-glass-shell .workspace-nav .nav-tab-btn {
+    width: auto;
+    flex: 0 0 auto;
+    flex-direction: column;
+    font-size: 11px;
+  }
+
+  .aura-glass-shell .workspace-nav .aura-nav-label {
+    display: block;
+  }
+
+  .aura-glass-shell .workspace-grid {
+    grid-column: 1;
+  }
+
+  .glass-home-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .glass-welcome,
+  .glass-surface {
+    padding: 18px;
+  }
+
+  .glass-home-metrics {
+    gap: 8px;
+  }
+
+  .glass-metric {
+    padding: 12px;
+  }
+
+  .glass-metric strong {
+    font-size: 26px;
+  }
+
+  .glass-metric span {
+    font-size: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aura-glass-shell * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* AURA V2 SMART WORKSPACE */
+
+.aura-glass-shell {
+  background: transparent;
+}
+
+.aura-glass-shell .aura-stat {
+  min-height: 72px;
+  padding: 14px 18px;
+}
+
+.glass-action-stat {
+  cursor: pointer;
+  text-align: left;
+  color: inherit;
+  transition: transform .16s ease, border-color .16s ease;
+}
+
+.glass-action-stat:hover,
+.aura-glass-shell .aura-client-context:hover {
+  border-color: var(--glass-accent);
+}
+
+.glass-action-stat:active {
+  transform: scale(.985);
+}
+
+.glass-context-toolbar {
+  padding: 12px;
+  background: var(--glass-surface);
+  border: 1px solid var(--glass-stroke);
+  border-radius: 16px;
+  backdrop-filter: blur(24px);
+  box-shadow: var(--glass-shadow);
+}
+
+.glass-context-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+
+.glass-context-close {
+  border: 0;
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+  background: var(--glass-subtle);
+  color: inherit;
+  font-size: 22px;
+  cursor: pointer;
+}
+
+.glass-context-tabs {
+  display: flex;
+  padding: 3px;
+  gap: 3px;
+  background: var(--glass-subtle);
+  border-radius: 10px;
+}
+
+.glass-context-tabs button {
+  flex: 1;
+  padding: 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.glass-context-tabs button.active {
+  background: var(--glass-inset);
+  box-shadow: 0 2px 6px rgba(0,0,0,.12);
+  color: var(--glass-accent);
+  font-weight: 700;
+}
+
+.glass-context-view[hidden] {
+  display: none !important;
+}
+
+.glass-context-view > * {
+  width: 100%;
+  min-width: 0;
+}
+
+#aura-context-panel {
+  scroll-margin-top: 130px;
+}
+
+.glass-welcome {
+  padding: 22px;
+}
+
+.glass-welcome h1 {
+  font-size: clamp(25px, 3vw, 34px);
+  margin: 8px 0 0;
+}
+
+.glass-metric {
+  padding: 17px;
+  gap: 6px;
+}
+
+.glass-metric strong {
+  font-size: 30px;
+}
+
+.glass-home-grid {
+  align-items: start;
+}
+
+.glass-priority-identity {
+  display: block;
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 4px;
+}
+
+.glass-priority-row > .glass-priority-actions {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.glass-priority-actions button {
+  font-size: 11px;
+  padding: 7px 9px;
+}
+
+.glass-priority-badge {
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--glass-subtle);
+}
+
+.glass-priority-badge.overdue {
+  color: var(--text-danger, #b85a58);
+}
+
+.aura-glass-shell .topbar,
+.aura-glass-shell .workspace-nav,
+.aura-glass-shell .aura-stat,
+.glass-welcome,
+.glass-metric,
+.glass-surface {
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.12),
+    var(--glass-shadow);
+}
+
+@media (min-width: 769px) and (max-width: 1100px) {
+  .aura-glass-shell .glass-collapse-btn {
+    display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .glass-priority-row {
+    flex-wrap: wrap;
+  }
+
+  .glass-priority-row > .glass-priority-actions {
+    flex-basis: 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .aura-glass-shell .aura-stat {
+    padding: 12px;
+  }
+}
+
+/* AURA CONVERSATION EXPERIENCE */
+
+.aura-glass-shell .glass-chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 0;
+  background: var(--glass-surface);
+  border: 1px solid var(--glass-stroke);
+  border-radius: 22px;
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(24px);
+}
+
+.glass-chat .chat-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 20px;
+  min-width: 0;
+}
+
+.glass-chat .chat-title-row h2 {
+  font-size: 22px;
+  letter-spacing: -.035em;
+}
+
+.glass-choose-client {
+  align-self: center;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.glass-language-settings {
+  grid-column: 1 / -1;
+  border: 1px solid var(--glass-stroke);
+  background: var(--glass-inset);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.glass-language-settings summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.glass-language-settings summary small {
+  margin-left: 10px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.glass-language-settings .response-header-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.glass-chat .chat-feed {
+  min-height: 200px;
+  max-height: min(52vh, 580px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 16px 22px;
+}
+
+.glass-chat .empty-chat {
+  min-height: 150px;
+  padding: 24px 15px;
+  background: transparent;
+  border: 0;
+}
+
+.glass-chat .empty-chat h3 {
+  font-size: 20px;
+  letter-spacing: -.025em;
+}
+
+.glass-question-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.glass-chat .exchange-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 20px;
+  min-width: 0;
+}
+
+.glass-chat .question-bubble {
+  align-self: flex-end;
+  width: fit-content;
+  max-width: 88%;
+  margin: 0 0 0 auto;
+  border-radius: 18px 18px 5px 18px;
+  overflow-wrap: anywhere;
+}
+
+.glass-chat .response-card {
+  align-self: flex-start;
+  width: min(100%, 860px);
+  box-sizing: border-box;
+  margin: 0;
+  border-radius: 5px 18px 18px 18px;
+  overflow-wrap: anywhere;
+}
+
+.glass-chat .voice-stage-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px 18px;
+  border-top: 1px solid var(--glass-stroke);
+  min-width: 0;
+}
+
+.glass-chat .voice-stage-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 5px 12px;
+}
+
+.glass-chat .voice-hero {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  border-radius: 14px;
+  min-height: 0;
+  gap: 10px;
+  padding: 7px 10px;
+  background: var(--glass-inset);
+}
+
+.glass-chat .mic-waves {
+  width: 51px;
+  height: 51px;
+  flex: 0 0 51px;
+}
+
+.glass-chat .mic-waves::before,
+.glass-chat .mic-waves::after {
+  inset: 0;
+}
+
+.glass-chat .saffron-mic-btn {
+  width: 41px;
+  height: 41px;
+}
+
+.glass-chat .saffron-mic-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.glass-chat .mic-caption {
+  font-size: 11px;
+  letter-spacing: .025em;
+}
+
+.glass-chat .code-mix-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.glass-chat .interim-pill {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
+.glass-chat .chat-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
+}
+
+.glass-chat .chat-composer textarea {
+  min-height: 76px;
+  resize: vertical;
+  background: var(--glass-inset);
+  border-radius: 14px;
+  padding: 14px;
+}
+
+.glass-chat .composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.glass-chat .composer-footer .primary-btn {
+  margin-left: auto;
+}
+
+.glass-chat :focus-visible {
+  outline: 2px solid var(--glass-accent);
+  outline-offset: 3px;
+}
+
+@media (max-width: 768px) {
+  .glass-chat .chat-header {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 15px;
+  }
+
+  .glass-choose-client {
+    justify-self: start;
+  }
+
+  .glass-language-settings summary small {
+    display: block;
+    margin: 6px 0 0;
+  }
+
+  .glass-language-settings .response-header-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .glass-chat .chat-feed {
+    padding: 14px;
+    max-height: 48vh;
+  }
+
+  .glass-chat .question-bubble {
+    max-width: 96%;
+  }
+
+  .glass-chat .voice-stage-card {
+    padding: 12px;
+  }
+
+  .glass-chat .code-mix-controls {
+    margin-left: 0;
+  }
+
+  .glass-chat .composer-footer .primary-btn {
+    width: 100%;
+  }
+}
+
+/* Question-first Assistant UX */
+
+.glass-chat .chat-feed {
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+  overscroll-behavior: auto;
+}
+
+.glass-chat .voice-stage-card {
+  border-top: 0;
+  border-bottom: 1px solid var(--glass-stroke);
+}
+
+.glass-chat .empty-chat {
+  min-height: 80px;
+}
+
+@media (max-width: 768px) {
+  .glass-chat .chat-feed {
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+/* AURA CRYSTAL */
+
+:root {
+  --glass-canvas:
+    radial-gradient(ellipse at 0% 0%, #f2e4cd, transparent 46%),
+    radial-gradient(ellipse at 100% 38%, #d1ddea, transparent 52%),
+    #eff1f5;
+  --glass-surface: rgba(255,255,255,.72);
+  --glass-inset: rgba(255,255,255,.40);
+  --glass-stroke: rgba(255,255,255,.88);
+  --glass-shadow: 0 10px 32px rgba(39,49,70,.07);
+  --crystal-active: rgba(166,123,48,.13);
+  --crystal-active-text: #785724;
+}
+
+[data-theme="dark"] {
+  --glass-canvas:
+    radial-gradient(ellipse at 0% 0%, #383127, transparent 40%),
+    radial-gradient(ellipse at 96% 25%, #2b384c, transparent 55%),
+    #12151b;
+  --glass-surface: rgba(30,34,42,.73);
+  --glass-inset: rgba(255,255,255,.045);
+  --glass-stroke: rgba(255,255,255,.12);
+  --glass-shadow: 0 10px 36px rgba(0,0,0,.16);
+  --crystal-active: rgba(223,191,134,.13);
+  --crystal-active-text: #edce95;
+}
+
+.aura-glass-shell {
+  font-family: -apple-system, BlinkMacSystemFont,
+    "Inter", "Segoe UI", sans-serif;
+}
+
+.aura-glass-shell .workspace-nav .nav-tab-btn.active {
+  background: var(--crystal-active);
+  color: var(--crystal-active-text);
+  border: 1px solid var(--glass-accent);
+  box-shadow: none;
+}
+
+.aura-glass-shell .primary-btn,
+.aura-glass-shell .pulse-button.primary {
+  background: linear-gradient(145deg, #ead3a0, #c7a363);
+  color: #211b12;
+  box-shadow: 0 3px 12px rgba(163,127,66,.12);
+  font-weight: 600;
+}
+
+.aura-glass-shell .primary-btn:disabled,
+.aura-glass-shell .pulse-button.primary:disabled {
+  opacity: .48;
+}
+
+.aura-glass-shell .workspace-grid:not(.workspace-tab-home)
+.aura-stat {
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: 13px;
+}
+
+.aura-glass-shell .workspace-grid:not(.workspace-tab-home)
+.aura-stat > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+
+.aura-glass-shell .workspace-grid:not(.workspace-tab-home)
+.aura-stat-value {
+  font-size: 21px;
+}
+
+.aura-glass-shell .workspace-grid:not(.workspace-tab-home)
+.aura-context-name {
+  font-size: 14px;
+}
+
+.aura-glass-shell .pulse-panel {
+  padding: 22px;
+  background: var(--glass-surface);
+  border: 1px solid var(--glass-stroke);
+  border-radius: 22px;
+  backdrop-filter: blur(26px) saturate(135%);
+  -webkit-backdrop-filter: blur(26px) saturate(135%);
+}
+
+.aura-glass-shell .pulse-header {
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.aura-glass-shell .pulse-header h1 {
+  font-size: clamp(24px, 3vw, 34px);
+  letter-spacing: -.045em;
+}
+
+.aura-glass-shell .pulse-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.aura-glass-shell .glass-filter-metric {
+  background: var(--glass-inset);
+  text-align: left;
+  color: inherit;
+  padding: 13px 15px;
+  border: 1px solid var(--glass-stroke);
+  border-radius: 15px;
+  cursor: pointer;
+}
+
+.aura-glass-shell .glass-filter-metric strong {
+  font-size: 27px;
+  letter-spacing: -.035em;
+}
+
+.aura-glass-shell .glass-filter-metric[aria-pressed="true"] {
+  border-color: var(--glass-accent);
+  background: var(--crystal-active);
+}
+
+.glass-filter-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.glass-filter-toolbar input {
+  flex: 1 1 220px;
+  min-width: 0;
+  border-radius: 11px;
+  padding: 11px 14px;
+  background: var(--glass-inset);
+  border: 1px solid var(--glass-stroke);
+  color: var(--text-primary);
+}
+
+.aura-glass-shell .pulse-alert,
+.aura-glass-shell .ledger-card {
+  background: var(--glass-inset);
+  border-radius: 16px;
+  padding: 15px 18px;
+  box-shadow: none;
+}
+
+.aura-glass-shell .pulse-alert-top,
+.aura-glass-shell .ledger-card-top {
+  margin-bottom: 10px;
+}
+
+.aura-glass-shell .pulse-alert-body h3 {
+  font-size: 18px;
+  letter-spacing: -.02em;
+  margin: 4px 0;
+}
+
+.aura-glass-shell .pulse-alert-body p,
+.aura-glass-shell .pulse-description {
+  font-size: 13px;
+}
+
+.aura-glass-shell .pulse-alert-body {
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.aura-glass-shell .pulse-record-value strong {
+  font-size: 23px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.025em;
+}
+
+.aura-glass-shell .pulse-evidence {
+  border-radius: 10px;
+  background: var(--glass-inset);
+  margin: 8px 0;
+}
+
+.aura-glass-shell .pulse-feed {
+  gap: 12px;
+}
+
+.aura-glass-shell .pulse-alert-footer {
+  gap: 10px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.ledger-form[hidden] {
+  display: none !important;
+}
+
+.glass-ledger-lifecycle {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+}
+
+.glass-ledger-lifecycle li {
+  border-top: 3px solid var(--glass-subtle);
+  border-radius: 4px;
+  padding: 7px 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.glass-ledger-lifecycle .done {
+  border-color: #329e7e;
+}
+
+.glass-ledger-lifecycle .current {
+  border-color: var(--glass-accent);
+  color: var(--glass-accent);
+}
+
+.glass-ledger-lifecycle .invalid {
+  border-color: #ca7474;
+}
+
+.glass-proof-detail summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.glass-proof-detail[open] summary {
+  margin-bottom: 10px;
+}
+
+.aura-glass-shell :focus-visible {
+  outline: 2px solid var(--glass-accent);
+  outline-offset: 3px;
+}
+
+@media (max-width: 768px) {
+  .aura-glass-shell .pulse-panel {
+    padding: 14px;
+  }
+
+  .aura-glass-shell .pulse-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .aura-glass-shell .pulse-alert,
+  .aura-glass-shell .ledger-card {
+    padding: 13px;
+  }
+
+  .aura-glass-shell .workspace-grid:not(.workspace-tab-home)
+  .aura-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .aura-glass-shell .workspace-grid:not(.workspace-tab-home)
+  .aura-client-context {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Crystal refined header */
+
+:root {
+  --crystal-control-bg: rgba(255,255,255,.48);
+  --crystal-control-border: rgba(40,47,59,.13);
+  --crystal-control-text: #313743;
+  --crystal-connected-bg: rgba(29,130,92,.10);
+  --crystal-connected-text: #176347;
+  --crystal-warning-bg: rgba(160,108,30,.10);
+  --crystal-warning-text: #855519;
+}
+
+[data-theme="dark"] {
+  --crystal-control-bg: rgba(255,255,255,.045);
+  --crystal-control-border: rgba(255,255,255,.12);
+  --crystal-control-text: #e4e7ed;
+  --crystal-connected-bg: rgba(45,178,130,.13);
+  --crystal-connected-text: #a4e2c9;
+  --crystal-warning-bg: rgba(225,170,70,.13);
+  --crystal-warning-text: #e5be7c;
+}
+
+.aura-glass-shell .topbar {
+  padding: 12px 16px;
+  border-radius: 19px;
+  background-image: linear-gradient(
+    135deg, rgba(255,255,255,.07), transparent 60%
+  );
+}
+
+.aura-glass-shell .topbar-right {
+  gap: 9px;
+}
+
+.aura-glass-shell .header-lang-pills,
+.aura-glass-shell .agent-profile,
+.aura-glass-shell .theme-toggle-btn,
+.aura-glass-shell .header-signout-btn {
+  background: var(--crystal-control-bg);
+  border: 1px solid var(--crystal-control-border);
+  color: var(--crystal-control-text);
+  box-shadow: none;
+}
+
+.aura-glass-shell .lang-pill-btn {
+  color: var(--crystal-control-text);
+  border-radius: 8px;
+  min-height: 34px;
+  font-size: 12px;
+}
+
+.aura-glass-shell .lang-pill-btn.active {
+  color: var(--crystal-active-text);
+  background: var(--crystal-active);
+  box-shadow: none;
+  border-color: transparent;
+}
+
+.aura-glass-shell .agent-name {
+  color: var(--crystal-control-text);
+}
+
+.aura-glass-shell .agent-id-chip {
+  background: var(--crystal-active);
+  color: var(--crystal-active-text);
+}
+
+.aura-glass-shell .header-status.ok {
+  background: var(--crystal-connected-bg);
+  color: var(--crystal-connected-text);
+  border-color: var(--crystal-connected-text);
+}
+
+.aura-glass-shell .header-status.warn {
+  background: var(--crystal-warning-bg);
+  color: var(--crystal-warning-text);
+  border-color: var(--crystal-warning-text);
+}
+
+.aura-glass-shell .header-status .status-dot {
+  background: currentColor;
+}
+
+.aura-glass-shell .theme-toggle-btn,
+.aura-glass-shell .header-signout-btn {
+  min-height: 36px;
+  border-radius: 11px;
+  font-size: 12px;
+}
+
+.aura-glass-shell .nav-tab-btn {
+  min-height: 42px;
+}
+
+.aura-glass-shell .glass-collapse-btn {
+  min-height: 38px;
+}
+
+.glass-chat .chat-header {
+  padding: 14px 18px;
+}
+
+.glass-chat .voice-stage-card {
+  gap: 8px;
+  padding: 12px 18px;
+}
+
+.glass-chat .chat-composer textarea {
+  min-height: 64px;
+  padding: 12px 14px;
+}
+
+.glass-chat .voice-stage-header .section-eyebrow {
+  font-size: 11px;
+  letter-spacing: .04em;
+}
+
+@media (max-width: 768px) {
+  .aura-glass-shell .topbar-right {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .aura-glass-shell .header-lang-pills {
+    width: 100%;
+    overflow-x: auto;
+  }
+
+  .aura-glass-shell .lang-pill-btn {
+    flex: 1 0 auto;
+  }
+
+  .glass-chat .chat-header,
+  .glass-chat .voice-stage-card {
+    padding: 12px;
+  }
+}
+
+
+
+/* AURA Smart Search */
+.aura-search-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.aura-search-trigger > span:first-child {
+  font-size: 21px;
+  line-height: 1;
+}
+
+.aura-command-dialog {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  margin: 12vh auto auto;
+  width: min(560px, calc(100vw - 24px));
+  max-height: 78dvh;
+  padding: 18px;
+  overflow: auto;
+  color: #24272d;
+  background: rgba(248, 249, 252, .97);
+  border: 1px solid rgba(100, 110, 130, .25);
+  border-radius: 22px;
+  box-shadow: 0 24px 90px rgba(0, 0, 0, .25);
+  backdrop-filter: blur(24px);
+}
+
+.aura-command-dialog.is-dark {
+  color: #f0f1f4;
+  background: rgba(30, 35, 44, .97);
+  border-color: rgba(255, 255, 255, .17);
+}
+
+.aura-command-dialog::backdrop {
+  background: rgba(10, 15, 25, .43);
+  backdrop-filter: blur(7px);
+}
+
+.aura-command-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.aura-command-header h2 {
+  margin: 0;
+  font-size: 19px;
+  letter-spacing: -.035em;
+}
+
+.aura-command-dialog input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 13px;
+  border: 1px solid rgba(125, 125, 135, .3);
+  border-radius: 12px;
+  background: rgba(130, 135, 150, .10);
+  color: inherit;
+  font: inherit;
+}
+
+.aura-command-results {
+  margin-top: 12px;
+}
+
+.aura-command-results h3 {
+  font-size: 11px;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  opacity: .65;
+  margin: 16px 8px 8px;
+}
+
+.aura-command-dialog button {
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  padding: 9px;
+  cursor: pointer;
+}
+
+.aura-command-results button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  padding: 12px;
+}
+
+.aura-command-results button:hover,
+.aura-command-results button:focus-visible {
+  background: rgba(180, 145, 80, .13);
+  border-color: #b99b64;
+  outline: none;
+}
+
+.aura-command-results small {
+  display: block;
+  margin-top: 4px;
+  opacity: .72;
+}
+
+.aura-command-dialog footer {
+  border-top: 1px solid rgba(130, 130, 140, .2);
+  padding-top: 12px;
+  margin-top: 14px;
+  font-size: 11px;
+  opacity: .7;
+}
+
+/* Compact financial monitoring */
+.aura-glass-shell .pulse-panel {
+  padding: clamp(14px, 1.45vw, 24px);
+}
+
+.aura-glass-shell .pulse-header {
+  margin-bottom: 16px;
+  gap: 14px;
+}
+
+.aura-glass-shell .pulse-header h1 {
+  font-size: clamp(24px, 2vw, 30px);
+  letter-spacing: -.045em;
+}
+
+.aura-glass-shell .pulse-header p {
+  margin-top: 7px;
+}
+
+.aura-glass-shell .pulse-controls {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.aura-glass-shell .pulse-controls select {
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.aura-glass-shell .pulse-metric {
+  padding: 12px 15px;
+  border: 1px solid rgba(125, 130, 145, .2);
+  cursor: pointer;
+}
+
+.aura-glass-shell .pulse-metric:hover,
+.aura-glass-shell .pulse-metric[aria-pressed="true"] {
+  border-color: #b99b64;
+  background: rgba(190, 160, 100, .12);
+}
+
+.aura-glass-shell .pulse-metric:focus-visible,
+.aura-search-trigger:focus-visible {
+  outline: 2px solid #b99b64;
+  outline-offset: 3px;
+}
+
+.aura-glass-shell .pulse-feed-header {
+  margin-top: 18px;
+}
+
+.aura-glass-shell .pulse-alert,
+.aura-glass-shell .ledger-card {
+  padding: 14px 16px;
+}
+
+@media (max-width: 650px) {
+  .aura-command-dialog {
+    margin-top: 5vh;
+    padding: 14px;
+    max-height: 88dvh;
+  }
+
+  .aura-glass-shell .pulse-controls {
+    justify-content: flex-start;
+  }
+}
+
+
+/* AURA client workspace */
+.aura-profile {
+  min-width: 0;
+  padding: 16px;
+  border-radius: 18px;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+}
+
+.aura-profile-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.aura-profile-identity h2 {
+  font-size: 19px;
+  margin: 0 0 5px;
+  overflow-wrap: anywhere;
+}
+
+.aura-profile-identity p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.aura-profile-avatar {
+  flex: 0 0 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #916d30;
+  background: rgba(190, 155, 85, .16);
+  font-weight: 700;
+}
+
+[data-theme="dark"] .aura-profile-avatar {
+  color: #e4c68f;
+}
+
+.aura-profile-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 14px 0 8px;
+}
+
+.aura-profile-tags span {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  padding: 5px 8px;
+  font-size: 11px;
+  border-radius: 8px;
+}
+
+.aura-profile-consent {
+  margin: 8px 0 14px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.aura-profile-consent.granted {
+  color: var(--text-success, #287f64);
+}
+
+.aura-profile-consent.denied {
+  color: var(--text-warning, #a97931);
+}
+
+.aura-profile-actions,
+.aura-profile-reminders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.aura-profile-actions .primary-btn {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.aura-profile-actions button,
+.aura-profile-reminders button,
+.aura-profile-footer button {
+  font-size: 12px;
+  min-height: 38px;
+  padding: 9px;
+}
+
+.aura-profile-section {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  margin-top: 16px;
+}
+
+.aura-profile-section summary {
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.aura-profile-section summary span {
+  float: right;
+  color: var(--text-secondary);
+}
+
+.aura-profile-record {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 11px;
+  margin-top: 9px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.aura-profile-record-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.aura-profile-record small,
+.aura-profile-muted {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.aura-profile-record p {
+  margin: 6px 0 0;
+}
+
+.aura-profile-amount {
+  font-size: 20px;
+  font-weight: 650;
+  margin: 8px 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.aura-profile-reminders {
+  margin-top: 18px;
+}
+
+.aura-profile-reminders h3,
+.aura-profile-reminders small {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.aura-profile-reminders h3 {
+  font-size: 13px;
+}
+
+.aura-profile-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--border);
+  padding-top: 13px;
+  margin-top: 18px;
+}
+
+.glass-context-tabs button:disabled {
+  cursor: not-allowed;
+  opacity: .45;
+}
+
+
+/* AURA Mobile Experience */
+.aura-mobile-navigation {
+  display: none;
+}
+
+.aura-context-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 8px;
+}
+
+.aura-context-identity {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 768px) {
+  .aura-glass-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 10px calc(90px + env(safe-area-inset-bottom, 0px));
+    min-width: 0;
+  }
+
+  .aura-glass-shell .workspace-nav {
+    display: none !important;
+  }
+
+  .aura-glass-shell .topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    gap: 8px;
+    padding: 12px;
+    border-radius: 18px;
+    min-width: 0;
+  }
+
+  .aura-glass-shell .topbar-left {
+    grid-column: 1 / 4;
+    grid-row: 1;
+    min-width: 0;
+  }
+
+  .aura-glass-shell .topbar-right {
+    display: contents;
+  }
+
+  .aura-glass-shell .aura-search-trigger {
+    grid-column: 4;
+    grid-row: 1;
+    width: auto;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 8px;
+  }
+
+  .aura-glass-shell .aura-search-trigger > span:last-child {
+    display: none;
+  }
+
+  .aura-glass-shell .header-lang-pills {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    min-width: 0;
+    display: flex;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+  }
+
+  .aura-glass-shell .lang-pill-btn {
+    flex: 1 0 auto;
+    font-size: 11px;
+    min-height: 36px;
+    padding: 6px 8px;
+  }
+
+  .aura-glass-shell .header-status {
+    grid-column: 1;
+    grid-row: 3;
+    width: auto;
+    min-width: 0;
+    padding: 7px;
+    font-size: 11px;
+  }
+
+  .aura-glass-shell .agent-profile {
+    grid-column: 2;
+    grid-row: 3;
+    padding: 6px;
+  }
+
+  .aura-glass-shell .agent-name,
+  .aura-glass-shell .theme-label {
+    display: none;
+  }
+
+  .aura-glass-shell .theme-toggle-btn {
+    grid-column: 3;
+    grid-row: 3;
+    min-width: 40px;
+  }
+
+  .aura-glass-shell .header-signout-btn {
+    grid-column: 4;
+    grid-row: 3;
+    padding: 7px 9px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .aura-glass-shell .workspace-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .aura-glass-shell .aura-overview {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .aura-glass-shell .aura-client-context {
+    grid-column: 1 / -1;
+  }
+
+  .aura-glass-shell .sidebar-stack[data-context-open="false"] {
+    display: none !important;
+  }
+
+  .aura-glass-shell .sidebar-stack[data-context-open="true"] {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    position: static;
+    width: 100%;
+    max-height: none;
+    min-width: 0;
+  }
+
+  /* Context becomes its own view on small screens.
+     Keep the main component mounted to preserve its state. */
+  .aura-glass-shell .sidebar-stack[data-context-open="true"] + .main-stage {
+    display: none !important;
+  }
+
+  .aura-glass-shell .main-stage {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .aura-mobile-navigation {
+    position: fixed;
+    z-index: 90;
+    bottom: max(6px, env(safe-area-inset-bottom, 0px));
+    left: 8px;
+    right: 8px;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+    padding: 7px;
+    background: rgba(248, 249, 252, .96);
+    border: 1px solid rgba(120, 130, 145, .23);
+    border-radius: 19px;
+    backdrop-filter: blur(24px);
+    box-shadow: 0 8px 26px rgba(15, 23, 42, .13);
+  }
+
+  [data-theme="dark"] .aura-mobile-navigation {
+    background: rgba(29, 35, 45, .96);
+    border-color: rgba(255, 255, 255, .13);
+  }
+
+  .aura-mobile-navigation > button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    min-height: 49px;
+    gap: 5px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 10px;
+    font-weight: 600;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    padding: 5px 2px;
+  }
+
+  .aura-mobile-navigation > button.active {
+    color: var(--text-primary);
+    border-color: #b99b64;
+    background: rgba(190, 160, 100, .15);
+  }
+
+  .aura-mobile-navigation .aura-nav-icon {
+    width: 21px;
+    height: 21px;
+  }
+
+  .aura-more-icon {
+    line-height: 21px;
+    font-size: 17px;
+    letter-spacing: 2px;
+  }
+
+  .aura-mobile-more {
+    box-sizing: border-box;
+    position: fixed;
+    inset: auto 0 0;
+    width: min(460px, calc(100vw - 20px));
+    margin: auto auto max(16px, env(safe-area-inset-bottom, 0px));
+    max-height: 78dvh;
+    overflow: auto;
+    background: var(--bg-card);
+    color: var(--text-primary);
+    border: 1px solid var(--border);
+    border-radius: 22px;
+    padding: 16px;
+    box-shadow: 0 12px 50px rgba(0, 0, 0, .25);
+  }
+
+  .aura-mobile-more::backdrop {
+    background: rgba(10, 15, 25, .48);
+    backdrop-filter: blur(5px);
+  }
+
+  .aura-mobile-more header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+
+  .aura-mobile-more h2 {
+    font-size: 20px;
+    margin: 0;
+  }
+
+  .aura-mobile-more .aura-more-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 13px;
+    min-height: 48px;
+    margin-top: 6px;
+    color: var(--text-primary);
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
+    border-radius: 12px;
+    text-align: left;
+  }
+
+  .aura-more-row span:last-child {
+    margin-left: auto;
+  }
+
+  .aura-mobile-more .aura-more-row.active {
+    border-color: #b99b64;
+  }
+
+  .aura-glass-shell .pulse-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .aura-glass-shell .pulse-controls {
+    justify-content: flex-start;
+  }
+
+  .aura-glass-shell .pulse-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .aura-glass-shell .pulse-alert-body,
+  .aura-glass-shell .pulse-alert-footer,
+  .aura-glass-shell .pulse-filters {
+    flex-wrap: wrap;
+  }
+
+  .aura-glass-shell .ledger-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .glass-chat .chat-title-row,
+  .glass-chat .voice-stage-header {
+    flex-wrap: wrap;
+  }
+
+  .glass-chat .chat-composer textarea {
+    min-height: 84px;
+    font-size: 16px;
+  }
+
+  .aura-profile {
+    padding: 14px;
+  }
+}
+
+
+/* AURA mobile alignment and density */
+@media (max-width: 768px) {
+  .aura-glass-shell {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    align-items: stretch;
+  }
+
+  .aura-glass-shell .topbar,
+  .aura-glass-shell .workspace-grid,
+  .aura-glass-shell .aura-overview,
+  .aura-glass-shell .main-stage {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    align-self: stretch;
+  }
+
+  .aura-glass-shell .workspace-grid {
+    align-items: stretch;
+  }
+
+  .aura-glass-shell .aura-overview {
+    justify-items: stretch;
+  }
+
+  .aura-glass-shell .aura-overview .aura-stat {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 10px;
+  }
+
+  .aura-glass-shell .aura-overview .aura-stat > div {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px 8px;
+    min-width: 0;
+  }
+
+  .aura-glass-shell .aura-stat-value {
+    font-size: 20px;
+  }
+
+  .aura-glass-shell .aura-stat-label {
+    font-size: 11px;
+  }
+
+  /* Assistant already has a client selector.
+     Keep active-client access, remove duplicated counters. */
+  .workspace-tab-assistant .aura-overview > .aura-stat:not(.aura-client-context) {
+    display: none;
+  }
+
+  .aura-glass-shell .topbar {
+    padding: 10px;
+    gap: 7px;
+  }
+
+  .aura-glass-shell .header-lang-pills {
+    min-height: 36px;
+  }
+
+  .glass-chat .chat-header {
+    padding: 12px;
+    gap: 8px;
+  }
+
+  .glass-chat .chat-header-info p {
+    margin: 4px 0;
+    font-size: 12px;
+  }
+
+  .glass-chat .chat-header .secondary-btn {
+    min-height: 38px;
+    padding: 7px 11px;
+    font-size: 12px;
+  }
+
+  .glass-chat .chat-header details {
+    padding: 8px 10px;
+    margin: 0;
+  }
+
+  .glass-chat .voice-stage-card {
+    padding: 12px;
+    gap: 9px;
+  }
+
+  .glass-chat .voice-stage-header {
+    gap: 5px;
+  }
+
+  .glass-chat .voice-hero {
+    min-height: 0;
+    padding: 8px;
+    gap: 8px;
+  }
+
+  .glass-chat .chat-composer textarea {
+    min-height: 84px;
+    font-size: 16px;
+  }
+
+  .aura-command-dialog input {
+    font-size: 16px;
+  }
+
+  .aura-mobile-navigation button:focus-visible,
+  .aura-mobile-more button:focus-visible {
+    outline: 2px solid #b99b64;
+    outline-offset: 2px;
+  }
+}
+
+@media (max-width: 360px) {
+  .aura-glass-shell .header-signout-btn {
+    padding-inline: 6px;
+  }
+
+  .aura-glass-shell .topbar {
+    gap: 5px;
+  }
+
+  .aura-glass-shell .lang-pill-btn {
+    padding-inline: 6px;
+  }
+}

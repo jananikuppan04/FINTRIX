@@ -90,6 +90,37 @@ function CommitmentCard({ item, busy, onVerify }) {
         </div>
       </div>
 
+      {item.verification_state !== 'cancelled' && (
+        <ol className="glass-ledger-lifecycle"
+          aria-label="Payment verification progress">
+          <li className="done">Recorded</li>
+          <li className={
+            item.verification_state === 'proof_invalidated'
+              ? 'invalid'
+              : item.verification_state === 'verified'
+                ? 'done'
+                : item.verification_state === 'candidate_found'
+                  ? 'current'
+                  : 'pending'
+          }>
+            {item.verification_state === 'proof_invalidated'
+              ? 'Evidence invalidated'
+              : ['verified', 'candidate_found'].includes(item.verification_state)
+                ? 'Evidence found'
+                : 'Awaiting evidence'}
+          </li>
+          <li className={
+            item.verification_state === 'verified' && item.proof
+              ? 'done'
+              : 'pending'
+          }>
+            {item.verification_state === 'verified' && item.proof
+              ? 'Verified'
+              : 'Not verified'}
+          </li>
+        </ol>
+      )}
+
       <div className="ledger-meta">
         Recorded: {item.confirmed_on} · {item.commitment_id}
       </div>
@@ -115,14 +146,14 @@ function CommitmentCard({ item, busy, onVerify }) {
       )}
 
       {item.proof && item.verification_state === 'verified' && (
-        <div className="ledger-proof">
-          <strong>Confirmed payment evidence</strong>
+        <details className="ledger-proof glass-proof-detail">
+          <summary>Confirmed payment evidence</summary>
           <div>{item.proof.payment_id} · {money(item.proof.amount_paise)}</div>
           <div>{item.proof.payment_date} · {item.proof.payment_status}</div>
           <div>
             {item.paid_on_time ? 'Paid by promised date' : 'Paid after promised date'}
           </div>
-        </div>
+        </details>
       )}
 
       {item.payment_candidates.length > 0 && item.status === 'OPEN' && (
@@ -199,6 +230,36 @@ export function CommitmentPanel({
   const product = products.find((item) => item.key === productKey);
   const items = data?.commitments || [];
 
+  const [recordOpen, setRecordOpen] = useState(Boolean(initialDraft));
+  const [ledgerFilter, setLedgerFilter] = useState('all');
+  const [recordQuery, setRecordQuery] = useState('');
+
+  const ledgerMetricFilters = {
+    'Verified': 'verified',
+    'Evidence ready': 'candidate_found',
+    'Awaiting evidence': 'awaiting_evidence',
+    'Review needed': 'review',
+  };
+
+  const normalizedQuery = recordQuery.trim().toLowerCase();
+
+  const visibleItems = items.filter((item) => {
+    const matchesFilter = ledgerFilter === 'all' ||
+      (ledgerFilter === 'review'
+        ? item.is_overdue ||
+          item.verification_state === 'proof_invalidated'
+        : item.verification_state === ledgerFilter);
+
+    const matchesSearch = [
+      item.client_name, item.town, item.client_id,
+      item.product_id, item.commitment_id,
+    ].some((value) =>
+      String(value || '').toLowerCase().includes(normalizedQuery)
+    );
+
+    return matchesFilter && matchesSearch;
+  });
+
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -215,6 +276,7 @@ export function CommitmentPanel({
 
   useEffect(() => {
     if (!initialDraft) return;
+    setRecordOpen(true);
 
     const importedProduct = getProducts(client).find((item) =>
       item.type === initialDraft.product_type &&
@@ -365,14 +427,23 @@ export function CommitmentPanel({
           <p>Track client promises and verify payment evidence.</p>
         </div>
         {!previewMode && (
-          <button
-            type="button"
-            className="pulse-button"
-            disabled={loading || busy}
-            onClick={() => setRefresh((value) => value + 1)}
-          >
-            Refresh
-          </button>
+          <div className="pulse-controls">
+            <button type="button" className="pulse-button"
+              disabled={loading || busy}
+              onClick={() => setRefresh((value) => value + 1)}>
+              Refresh
+            </button>
+            <button type="button" className="pulse-button primary"
+              disabled={busy}
+              aria-expanded={recordOpen}
+              aria-controls="record-commitment-form"
+              onClick={() => {
+                if (recordOpen) setConfirmed(false);
+                setRecordOpen(!recordOpen);
+              }}>
+              {recordOpen ? 'Close form' : '+ Record commitment'}
+            </button>
+          </div>
         )}
       </header>
 
@@ -403,15 +474,27 @@ export function CommitmentPanel({
                     item.verification_state === 'proof_invalidated'
                 ).length],
               ].map(([label, count]) => (
-                <div className="pulse-metric" key={label}>
+                <button type="button"
+                  className="pulse-metric glass-filter-metric"
+                  key={label}
+                  disabled={busy}
+                  aria-pressed={ledgerFilter === ledgerMetricFilters[label]}
+                  onClick={() => setLedgerFilter(
+                    ledgerFilter === ledgerMetricFilters[label]
+                      ? 'all'
+                      : ledgerMetricFilters[label]
+                  )}>
                   <span>{label}</span>
                   <strong>{count}</strong>
-                </div>
+                </button>
               ))}
             </div>
           )}
 
-          <form className="ledger-form" onSubmit={handleCreate}>
+          <form className="ledger-form"
+            id="record-commitment-form"
+            hidden={!recordOpen}
+            onSubmit={handleCreate}>
             <h2>Record payment commitment</h2>
 
             <div className="ledger-form-grid">
@@ -505,15 +588,42 @@ export function CommitmentPanel({
 
           <div className="pulse-feed-header">
             <h2>Payment commitments</h2>
-            <span>{items.length} records</span>
+            <span>{visibleItems.length} of {items.length} records</span>
           </div>
 
           {!loading && !loadError && items.length === 0 && (
             <div className="pulse-empty">No structured payment commitments yet.</div>
           )}
 
+          <div className="glass-filter-toolbar">
+            <input type="search"
+              aria-label="Search payment commitments"
+              placeholder="Search client or financial record ID"
+              value={recordQuery}
+              disabled={busy}
+              onChange={(event) => setRecordQuery(event.target.value)}
+            />
+            <button type="button"
+              className="pulse-button"
+              disabled={busy}
+              aria-pressed={ledgerFilter === 'all' && !recordQuery}
+              onClick={() => {
+                setLedgerFilter('all');
+                setRecordQuery('');
+              }}>
+              All records
+            </button>
+          </div>
+
+          {!loading && !loadError && items.length > 0
+            && visibleItems.length === 0 && (
+              <div className="pulse-empty">
+                No commitments match your filters.
+              </div>
+          )}
+
           <div className="pulse-feed">
-            {items.map((item) => (
+            {visibleItems.map((item) => (
               <CommitmentCard
                 key={item.commitment_id}
                 item={item}

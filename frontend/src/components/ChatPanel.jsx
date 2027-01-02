@@ -43,6 +43,7 @@ export function ChatPanel({
   onDraftLanguageChange,
   onSubmitQuestion,
   onPreparePromise,
+  onOpenClientContext,
   onOpenPromiseInLedger,
   onPromiseUnauthorized,
   onClarificationChoice,
@@ -340,7 +341,8 @@ export function ChatPanel({
   async function handleSubmit(event) {
     event.preventDefault();
     const trimmed = questionText.trim();
-    if (!trimmed || isSubmitting) {
+    if (!trimmed || isSubmitting || isListening
+      || isRecordingAudio || isTranscribingAudio) {
       return;
     }
     const succeeded = await onSubmitQuestion({
@@ -377,11 +379,12 @@ export function ChatPanel({
         : null;
 
   return (
-    <section className="chat-workspace" aria-label="Financial Assistant Workspace">
+    <section className="chat-workspace glass-chat"
+      aria-label="Financial Assistant Workspace">
       <header className="chat-header">
         <div className="chat-header-info">
           <div className="chat-title-row">
-            <h2>Ask Financial Assistant</h2>
+            <h2>Financial Assistant</h2>
             {selectedClient && (
               <span className="context-pill">
                 Active: {selectedClient.name} ({selectedClient.town || '—'})
@@ -395,10 +398,31 @@ export function ChatPanel({
             </p>
           ) : (
             <p className="muted-copy small">
-              No client selected — pick a client from the sidebar or mention their name in your question.
+              Select a client or mention their name and town in your question.
             </p>
           )}
         </div>
+
+        {onOpenClientContext && (
+          <button type="button"
+            className="secondary-btn glass-choose-client"
+            onClick={onOpenClientContext}
+            disabled={isSubmitting}>
+            {selectedClient ? 'Change client' : 'Choose client'}
+          </button>
+        )}
+
+        <details className="glass-language-settings">
+          <summary>
+            <span>Language settings</span>
+            <small>
+              Mic: {activeInputLangMeta.shortLabel} · Reply: {
+                responseLanguage === 'auto'
+                  ? 'Auto'
+                  : responseLanguage.toUpperCase()
+              }
+            </small>
+          </summary>
 
         <div className="response-header-actions">
           <div className="language-control">
@@ -452,13 +476,14 @@ export function ChatPanel({
             </select>
           </div>
         </div>
+        </details>
       </header>
 
       {/* Prominent Voice Section + Editable Input */}
       <div className="voice-stage-card">
         <div className="voice-stage-header">
           <span className="section-eyebrow">
-            Voice Section · Mic: {activeInputLangMeta.shortLabel} ({effectiveMicLanguage}-IN)
+            Mic: {activeInputLangMeta.shortLabel} ({effectiveMicLanguage}-IN)
           </span>
           <span className="muted-copy small">
             {secureContextDiagnostic
@@ -587,7 +612,7 @@ export function ChatPanel({
 
         <form className="chat-composer" onSubmit={handleSubmit}>
           <label className="section-eyebrow" htmlFor="question-input">
-            Input (Editable Transcript / Typed Question)
+            Message / editable transcript
           </label>
           <textarea
             id="question-input"
@@ -607,7 +632,9 @@ export function ChatPanel({
                 ? `Scoped to ${selectedClient.client_id} (${selectedClient.name})`
                 : 'No specific client locked · Voice never auto-submits'}
             </span>
-            <button className="primary-btn" type="submit" disabled={isSubmitting || !questionText.trim()}>
+            <button className="primary-btn" type="submit" disabled={isSubmitting || isListening
+              || isRecordingAudio || isTranscribingAudio
+              || !questionText.trim()}>
               {isSubmitting ? 'Sending...' : 'Send Question'}
             </button>
           </div>
@@ -628,8 +655,11 @@ export function ChatPanel({
         </form>
       </div>
 
+
       {/* Responses & Evidence Capsule Feed */}
-      <div className="chat-feed" aria-live="polite">
+      <div className="chat-feed"
+        aria-label="Conversation messages"
+        aria-live="polite">
         <div className="feed-section-label">
           <span className="section-eyebrow">Responses &amp; Evidence Capsule</span>
         </div>
@@ -642,16 +672,44 @@ export function ChatPanel({
                   Ready for questions about {selectedClient.name} ({selectedClient.town})
                 </h3>
                 <p className="muted-copy small">
-                  Ask via the Saffron mic or typed input above for verified SIP, policy, or draft results.
+                  Ask about SIPs, policies, or prepare client reminders.
                 </p>
               </>
             ) : (
               <>
                 <h3>Start a verified client inquiry</h3>
                 <p className="muted-copy small">
-                  Select a client on the left or submit a question above. Switching clients clears prior results.
+                  Choose a client or use the message box above. Switching clients clears previous results.
                 </p>
               </>
+            )}
+
+            {selectedClient && !isPreviewMode && (
+              <div className="glass-question-suggestions">
+                {[
+                  ['SIP details', 'SIP details'],
+                  ['Insurance renewal', 'insurance renewal date'],
+                  ['Policy details', 'insurance policy details'],
+                ].map(([label, question]) => (
+                  <button type="button" className="chip-btn"
+                    key={label}
+                    disabled={isListening || isRecordingAudio
+                      || isTranscribingAudio || isSubmitting}
+                    onClick={() => {
+                      setQuestionText([
+                        selectedClient.name,
+                        selectedClient.town,
+                        question,
+                      ].filter(Boolean).join(' '));
+                      setRawTranscriptNote('');
+                      setMixedSuggestion(null);
+                      setVoiceNotice('');
+                      document.getElementById('question-input')?.focus();
+                    }}>
+                    {label}
+                  </button>
+                ))}
+              </div>
             )}
 
             {import.meta.env.DEV && isPreviewMode && previewSamples.length > 0 && (
@@ -674,7 +732,7 @@ export function ChatPanel({
           </div>
         )}
 
-        {messages.map((item) => {
+        {[...messages].reverse().map((item) => {
           const decisionKey = item.response?.decision || 'unavailable';
           const meta = DECISION_META[decisionKey] || {
             code: decisionKey.toUpperCase(),
@@ -921,6 +979,7 @@ export function ChatPanel({
           </div>
         )}
       </div>
+
     </section>
   );
 }

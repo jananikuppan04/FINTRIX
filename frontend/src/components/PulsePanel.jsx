@@ -48,6 +48,7 @@ export function PulsePanel({
 }) {
   const [windowDays, setWindowDays] = useState(14);
   const [filter, setFilter] = useState('all');
+  const [query, setQuery] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -93,19 +94,38 @@ export function PulsePanel({
   const snapshot = data?.window_days === windowDays ? data : null;
   const summary = snapshot?.summary;
 
-  const visibleAlerts = (snapshot?.alerts || []).filter((alert) =>
-    filter === 'all' ||
-    (filter === 'high' ? alert.priority === 'high' : alert.kind === filter)
-  );
+  const normalizedQuery = query.trim().toLowerCase();
+
+  const metricFilters = {
+    high: 'high',
+    sip: 'sip_due',
+    insurance: 'insurance_renewal',
+    callback: 'callback',
+    commitment: 'commitment_review',
+  };
+
+  const visibleAlerts = (snapshot?.alerts || []).filter((alert) => {
+    const matchesFilter = filter === 'all' ||
+      (filter === 'high'
+        ? alert.priority === 'high'
+        : alert.kind === filter);
+
+    const matchesSearch = [
+      alert.client_name, alert.client_id,
+      alert.town, alert.record_id,
+      alert.title, alert.description,
+    ].some((value) =>
+      String(value || '').toLowerCase().includes(normalizedQuery)
+    );
+
+    return matchesFilter && matchesSearch;
+  });
 
   return (
     <section className="pulse-panel">
       <header className="pulse-header">
         <div>
-          <div className="pulse-kicker">
-            <span className="pulse-dot" aria-hidden="true" />
-            CLIENT MONITORING
-          </div>
+
           <h1>FINTRIX Pulse</h1>
           <p>Upcoming financial events, follow-ups and payment commitment reviews.</p>
         </div>
@@ -171,10 +191,20 @@ export function PulsePanel({
                   ? summary.commitment_reviews
                   : '—', 'commitment'],
             ].map(([label, count, style]) => (
-              <div className={`pulse-metric ${style}`} key={label}>
+              <button type="button"
+                className={`pulse-metric glass-filter-metric ${style}`}
+                key={label}
+                aria-pressed={filter === metricFilters[style]}
+                disabled={style === 'commitment'
+                  && !snapshot.commitments_available}
+                onClick={() => setFilter(
+                  filter === metricFilters[style]
+                    ? 'all'
+                    : metricFilters[style]
+                )}>
                 <span>{label}</span>
                 <strong>{count}</strong>
-              </div>
+              </button>
             ))}
           </div>
 
@@ -192,10 +222,28 @@ export function PulsePanel({
           <div className="pulse-feed-header">
             <h2>Action feed</h2>
             <span>
-              {filter === 'all'
+              {filter === 'all' && !normalizedQuery
                 ? `${snapshot.alerts.length} alerts`
                 : `${visibleAlerts.length} of ${snapshot.alerts.length} alerts`}
             </span>
+          </div>
+
+          <div className="glass-filter-toolbar">
+            <input type="search"
+              aria-label="Search financial alerts"
+              placeholder="Search client, town or record ID"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            {(query || filter !== 'all') && (
+              <button type="button" className="pulse-button"
+                onClick={() => {
+                  setQuery('');
+                  setFilter('all');
+                }}>
+                Clear filters
+              </button>
+            )}
           </div>
 
           <div className="pulse-filters" aria-label="Filter alerts">

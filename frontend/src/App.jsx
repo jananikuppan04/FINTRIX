@@ -1,4 +1,8 @@
+import { AuraMobileNav } from './components/AuraMobileNav.jsx';
+import { AuraClientProfile } from './components/AuraClientProfile.jsx';
+import { AuraCommandPalette } from './components/AuraCommandPalette.jsx';
 import { AuraNavIcon } from './components/AuraNavIcon.jsx';
+import { AuraHome, HomeNavIcon } from './components/AuraHome.jsx';
 import { PulsePanel } from './components/PulsePanel.jsx';
 import { CommitmentPanel } from './components/CommitmentPanel.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -32,6 +36,7 @@ import { MessageDraftPanel } from './components/MessageDraftPanel.jsx';
 import { ScheduledTasksPanel } from './components/ScheduledTasksPanel.jsx';
 
 const NAV_TABS = [
+  { id: 'home', label: 'Home' },
   { id: 'assistant', label: 'Assistant' },
   { id: 'pulse', label: 'Pulse' },
   { id: 'ledger', label: 'Ledger' },
@@ -175,7 +180,41 @@ export default function App() {
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksError, setTasksError] = useState('');
 
-  const [activeTab, setActiveTab] = useState('assistant');
+  const [activeTab, setActiveTab] = useState('home');
+  const [navCollapsed, setNavCollapsed] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 768px)');
+
+    function stopHiddenVoice() {
+      if (contextOpen && media.matches) {
+        cancelListening();
+        cancelRecording();
+        stopSpeaking();
+      }
+    }
+
+    stopHiddenVoice();
+    media.addEventListener('change', stopHiddenVoice);
+    return () => media.removeEventListener('change', stopHiddenVoice);
+  }, [contextOpen]);
+
+  const [contextKind, setContextKind] = useState('clients');
+
+  function openContext(kind) {
+    setContextKind(kind);
+    setContextOpen(true);
+  }
+
+  useEffect(() => {
+    if (!contextOpen) return;
+
+    if (window.matchMedia('(max-width: 1100px)').matches) {
+      document.getElementById('aura-context-panel')
+        ?.scrollIntoView({ block: 'start', behavior: 'auto' });
+    }
+  }, [contextOpen, contextKind]);
   const [ledgerPrefill, setLedgerPrefill] = useState(null);
   const [initialDraftTopic, setInitialDraftTopic] = useState('sip');
   const [sips, setSips] = useState([]);
@@ -273,7 +312,9 @@ export default function App() {
     setSimulateNextChatError(false);
     setClients([]);
     setSelectedClientId(null);
-    setActiveTab('assistant');
+    setActiveTab('home');
+    setContextOpen(false);
+    setContextKind('clients');
     setLedgerPrefill(null);
     setTasks([]);
     setTasksError('');
@@ -1013,6 +1054,11 @@ export default function App() {
   }
 
   function handleSwitchTab(tabId, draftTopic = 'sip') {
+    if (window.matchMedia('(max-width: 768px)').matches) {
+      setContextOpen(false);
+      window.scrollTo(0, 0);
+    }
+
     setLedgerPrefill(null);
     if (tabId === 'drafts') {
       setInitialDraftTopic(draftTopic);
@@ -1053,7 +1099,7 @@ export default function App() {
       : backendHealth?.status || 'Checking';
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell aura-glass-shell ${navCollapsed ? 'aura-nav-collapsed' : ''}`}>
       {import.meta.env.DEV && previewMode && (
         <div className="dev-preview-banner" role="status">
           <div className="dev-preview-banner-left">
@@ -1101,10 +1147,23 @@ export default function App() {
 
       <header className="topbar">
         <div className="topbar-left">
-          <BrandLockup size={32} onDark showSubtitle />
+          <BrandLockup size={32} onDark={theme === 'dark'} showSubtitle />
         </div>
 
         <div className="topbar-right">
+          <AuraCommandPalette
+            clients={clientsLoading || clientsError ? [] : clients}
+            tabs={NAV_TABS}
+            theme={theme}
+            onNavigate={handleSwitchTab}
+            onOpenTasks={() => openContext('tasks')}
+            onSelectClient={(client) => {
+              handleSelectClient(client);
+              setContextOpen(false);
+              handleSwitchTab('assistant');
+            }}
+          />
+
           <div className="header-lang-pills" role="group" aria-label="Response language selector">
             <button
               type="button"
@@ -1159,23 +1218,48 @@ export default function App() {
       </header>
 
       <nav className="workspace-nav" aria-label="Workspace sections">
+        <button
+          type="button"
+          className="glass-collapse-btn"
+          aria-label={navCollapsed ? 'Expand navigation' : 'Collapse navigation'}
+          aria-pressed={navCollapsed}
+          onClick={() => setNavCollapsed((value) => !value)}
+        >
+          <span aria-hidden="true">{navCollapsed ? '›' : '‹'}</span>
+          <span className="aura-nav-label">Workspace</span>
+        </button>
         {NAV_TABS.map((tab) => (
           <button
             key={tab.id}
+            aria-label={tab.label}
+            title={tab.label}
             type="button"
             className={`nav-tab-btn ${activeTab === tab.id ? 'active' : ''}`}
             aria-current={activeTab === tab.id ? 'page' : undefined}
             onClick={() => handleSwitchTab(tab.id)}
           >
-            <AuraNavIcon tab={tab.id} />
+            {tab.id === 'home' ? <HomeNavIcon /> : <AuraNavIcon tab={tab.id} />}
             <span className="aura-nav-label">{tab.label}</span>
           </button>
         ))}
       </nav>
 
-      <main className="workspace-grid">
+      <AuraMobileNav
+        tabs={NAV_TABS}
+        activeTab={activeTab}
+        onNavigate={handleSwitchTab}
+        onOpenTasks={() => openContext('tasks')}
+      />
+
+      <main className={`workspace-grid workspace-tab-${activeTab} ${contextOpen ? 'context-open' : 'context-closed'}`}>
         <section className="aura-overview" aria-label="Workspace summary">
-          <div className="aura-stat">
+          <button
+            type="button"
+            className="aura-stat glass-action-stat"
+            aria-expanded={contextOpen && contextKind === 'clients'}
+            aria-controls="aura-context-panel"
+            onClick={() => openContext('clients')}
+          >
             <div>
               <span className="aura-stat-label">Assigned clients</span>
               <strong className="aura-stat-value">
@@ -1183,9 +1267,15 @@ export default function App() {
               </strong>
             </div>
             <AuraNavIcon tab="clients" />
-          </div>
+          </button>
 
-          <div className="aura-stat">
+          <button
+            type="button"
+            className="aura-stat glass-action-stat"
+            aria-expanded={contextOpen && contextKind === 'tasks'}
+            aria-controls="aura-context-panel"
+            onClick={() => openContext('tasks')}
+          >
             <div>
               <span className="aura-stat-label">Scheduled tasks</span>
               <strong className="aura-stat-value">
@@ -1193,24 +1283,76 @@ export default function App() {
               </strong>
             </div>
             <AuraNavIcon tab="history" />
-          </div>
+          </button>
 
-          <div className="aura-stat aura-client-context">
+          <button
+            type="button"
+            className="aura-stat aura-client-context"
+            aria-expanded={contextOpen && contextKind === (selectedClient ? 'profile' : 'clients')}
+            aria-controls="aura-context-panel"
+            onClick={() => {
+              const kind = selectedClient ? 'profile' : 'clients';
+              if (contextOpen && contextKind === kind) {
+                setContextOpen(false);
+              } else {
+                openContext(kind);
+              }
+            }}
+          >
             <div>
               <span className="aura-stat-label">Active client</span>
               <strong className="aura-context-name">
                 {selectedClient ? selectedClient.name : 'No client selected'}
+                {selectedClient && (
+                  <small className="aura-context-identity">
+                    {selectedClient.town || 'Town unavailable'} · {selectedClient.client_id}
+                  </small>
+                )}
               </strong>
             </div>
-            <AuraNavIcon tab="assistant" />
-          </div>
+            <span className="glass-context-action">
+              {contextOpen && contextKind === (selectedClient ? 'profile' : 'clients')
+                ? 'Hide'
+                : selectedClient ? 'View' : 'Select'}
+            </span>
+          </button>
         </section>
 
-        <div className="sidebar-stack">
+        <aside className="sidebar-stack" id="aura-context-panel"
+          data-context-open={contextOpen ? 'true' : 'false'}
+          aria-label="Client and task context">
+          <div className="glass-context-toolbar">
+            <div className="glass-context-heading">
+              <strong>Workspace context</strong>
+              <button type="button" className="glass-context-close"
+                aria-label="Close context panel"
+                onClick={() => setContextOpen(false)}>
+                ×
+              </button>
+            </div>
+            <div className="glass-context-tabs" role="group"
+              aria-label="Context views">
+              {['clients', 'profile', 'tasks'].map((kind) => (
+                <button type="button" key={kind}
+                  className={contextKind === kind ? 'active' : ''}
+                  aria-pressed={contextKind === kind}
+                  disabled={kind === 'profile' && !selectedClient}
+                  onClick={() => openContext(kind)}>
+                  {{ clients: 'Clients', profile: 'Profile', tasks: 'Tasks' }[kind]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="glass-context-view"
+            hidden={contextKind !== 'clients'}>
           <ClientList
             clients={clients}
             selectedClientId={selectedClientId}
-            onSelectClient={handleSelectClient}
+            onSelectClient={(client) => {
+              handleSelectClient(client);
+              if (client) openContext('profile');
+            }}
             isLoading={clientsLoading}
             errorMessage={clientsError}
             onRetry={() =>
@@ -1220,6 +1362,33 @@ export default function App() {
               })
             }
           />
+          </div>
+          {contextKind === 'profile' && (
+            <div className="glass-context-view">
+              <AuraClientProfile
+                key={selectedClient?.client_id || 'none'}
+                client={clientsLoading || clientsError ? null : selectedClient}
+                clientsLoading={clientsLoading}
+                clientsError={clientsError}
+                tasks={tasks}
+                tasksLoading={tasksLoading}
+                tasksError={tasksError}
+                previewMode={previewMode}
+                onChangeClient={() => openContext('clients')}
+                onClearClient={() => {
+                  handleSelectClient(null);
+                  openContext('clients');
+                }}
+                onShowTasks={() => openContext('tasks')}
+                onNavigate={(tab, topic) => {
+                  setContextOpen(false);
+                  handleSwitchTab(tab, topic);
+                }}
+              />
+            </div>
+          )}
+          <div className="glass-context-view"
+            hidden={contextKind !== 'tasks'}>
           <ScheduledTasksPanel
             tasks={tasks}
             isLoading={tasksLoading}
@@ -1227,9 +1396,27 @@ export default function App() {
             onRefresh={() => loadTasks(session.accessToken, { isPreview: previewMode })}
             onUpdateTask={handleUpdateTask}
           />
-        </div>
+          </div>
+        </aside>
 
         <div className="main-stage">
+          {activeTab === 'home' && (
+            <AuraHome
+              agentName={session.agent.name}
+              tasks={tasks}
+              tasksLoading={tasksLoading}
+              tasksError={tasksError}
+              clients={clients}
+              onNavigate={handleSwitchTab}
+              onShowTasks={() => openContext('tasks')}
+              onOpenClient={(client) => {
+                handleSelectClient(client);
+                setContextOpen(false);
+                handleSwitchTab('assistant');
+              }}
+            />
+          )}
+
           {activeTab === 'ledger' && (
             <CommitmentPanel
               key={session.agent.agent_id}
@@ -1280,6 +1467,7 @@ export default function App() {
               onDraftLanguageChange={handleDraftLanguageChange}
               onSubmitQuestion={handleSubmitQuestion}
               onPreparePromise={handlePreparePromise}
+              onOpenClientContext={() => openContext('clients')}
               onOpenPromiseInLedger={handleOpenPromiseInLedger}
               onPromiseUnauthorized={handleSignOut}
               onClarificationChoice={handleClarificationChoice}
