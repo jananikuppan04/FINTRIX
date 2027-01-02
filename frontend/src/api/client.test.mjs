@@ -389,3 +389,48 @@ test('askAssistant forwards independent input_language and draft_language and ma
     (err) => err instanceof ApiError && err.status === 504 && err.code === 'request_timeout'
   );
 });
+
+
+import { test as testPulseApi } from 'node:test';
+import pulseAssert from 'node:assert/strict';
+import { fetchPulse as fetchPulseForTest } from './client.js';
+
+testPulseApi('fetchPulse sends authenticated monitoring window', async () => {
+  const payload = {
+    agent_id: 'AG1',
+    window_days: 7,
+    summary: { total_alerts: 0 },
+    alerts: [],
+  };
+
+  const result = await fetchPulseForTest('test-token', 7, {
+    baseUrl: 'http://example.test',
+    fetchImpl: async (url, options) => {
+      pulseAssert.equal(url, 'http://example.test/api/pulse?window_days=7');
+      pulseAssert.equal(options.method, 'GET');
+      pulseAssert.equal(options.headers.Authorization, 'Bearer test-token');
+
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+  });
+
+  pulseAssert.deepEqual(result, payload);
+});
+
+testPulseApi('fetchPulse handles expired authentication', async () => {
+  await pulseAssert.rejects(
+    fetchPulseForTest('test-token', 14, {
+      fetchImpl: async () => new Response(
+        JSON.stringify({ detail: 'Authentication required.' }),
+        {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      ),
+    }),
+    (error) => error.status === 401
+  );
+});

@@ -1,5 +1,6 @@
 export function AuraNavIcon({ tab }) {
   const paths = {
+    pulse: <><path d="M2 12h4l3-7 5 14 3-7h5"/></>,
     assistant: <><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="5"/><path d="m4.9 4.9 2.8 2.8m8.6 8.6 2.8 2.8m0-14.2-2.8 2.8m-8.6 8.6-2.8 2.8"/></>,
     clients: <><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M17 5a3 3 0 0 1 0 6m4 10v-3a6 6 0 0 0-4-5.5"/></>,
     sips: <><path d="M3 3v18h18M7 16l5-5 4 3 5-8"/><path d="M17 6h4v4"/></>,

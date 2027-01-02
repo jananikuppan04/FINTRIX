@@ -1,0 +1,238 @@
+/* FINTRIX Pulse — AURA financial monitoring panel */
+
+.pulse-panel {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: clamp(15px, 2vw, 26px);
+  min-width: 0;
+  box-shadow: var(--shadow-sm);
+}
+.pulse-header,
+.pulse-alert-top,
+.pulse-alert-body,
+.pulse-alert-footer,
+.pulse-feed-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pulse-kicker {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .1em;
+  color: var(--text-secondary);
+}
+.pulse-dot {
+  width: 8px;
+  height: 8px;
+  background: var(--aura-gold);
+  border-radius: 50%;
+}
+.pulse-header h1 {
+  font-size: clamp(24px, 3vw, 34px);
+  letter-spacing: -.04em;
+  margin: 8px 0;
+}
+.pulse-header p,
+.pulse-alert-body p {
+  color: var(--text-secondary);
+  margin: 4px 0;
+}
+.pulse-controls,
+.pulse-filters,
+.pulse-actions,
+.pulse-reference-list {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pulse-controls select,
+.pulse-button,
+.pulse-filters button {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 13px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.pulse-button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+.pulse-button.primary,
+.pulse-filters button[aria-pressed='true'] {
+  background: var(--aura-gold-bright);
+  color: #211e19;
+  border-color: var(--aura-gold);
+  font-weight: 600;
+}
+.pulse-snapshot {
+  margin: 22px 0 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.pulse-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.pulse-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 15px;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  background: var(--bg-subtle);
+}
+.pulse-metric span {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.pulse-metric strong {
+  font-size: 30px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.pulse-metric.high {
+  background: var(--bg-danger, #fff0ec);
+  border-color: var(--border-danger, #e9c1ba);
+}
+.pulse-metric.high strong {
+  color: var(--text-danger, #9d342c);
+}
+.pulse-feed-header {
+  margin: 26px 0 12px;
+}
+.pulse-feed-header h2 {
+  font-size: 20px;
+  margin: 0;
+}
+.pulse-feed-header span,
+.pulse-category,
+.pulse-due,
+.pulse-data-note {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.pulse-feed {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+.pulse-alert {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--aura-gold);
+  border-radius: 15px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.pulse-alert.priority-high { border-left-color: #ca6565; }
+.pulse-alert.priority-medium { border-left-color: #c99b42; }
+.pulse-alert.priority-low { border-left-color: #799c91; }
+.pulse-priority {
+  padding: 5px 8px;
+  border-radius: 7px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .03em;
+}
+.pulse-priority.high {
+  background: var(--bg-danger, #ffe5df);
+  color: var(--text-danger, #9d342c);
+}
+.pulse-priority.medium {
+  background: var(--bg-warning, #fff0cf);
+  color: var(--text-warning, #865d1c);
+}
+.pulse-priority.low {
+  background: var(--bg-success, #dceee6);
+  color: var(--text-success, #245b49);
+}
+.pulse-alert-body {
+  margin: 14px 0;
+}
+.pulse-alert-body h3 {
+  margin: 4px 0;
+  font-size: 19px;
+}
+.pulse-alert-body p { font-size: 12px; }
+.pulse-record-value {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  text-align: right;
+}
+.pulse-record-value strong { font-size: 23px; }
+.pulse-record-value span {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.pulse-description {
+  margin: 8px 0 14px;
+  line-height: 1.5;
+  font-size: 13px;
+}
+.pulse-evidence {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  padding: 11px;
+  border-radius: 10px;
+  font-size: 12px;
+}
+.pulse-evidence summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.pulse-reference-list { margin-top: 10px; }
+.pulse-reference-list code {
+  background: var(--bg-neutral);
+  padding: 5px 7px;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+.pulse-alert-footer { margin-top: 14px; }
+.pulse-consent { font-size: 11px; }
+.pulse-consent.granted {
+  color: var(--text-success, #245b49);
+}
+.pulse-consent.denied {
+  color: var(--text-secondary);
+}
+.pulse-empty {
+  text-align: center;
+  color: var(--text-secondary);
+  padding: 32px 16px;
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+  margin-top: 18px;
+}
+.pulse-data-note {
+  line-height: 1.6;
+  margin: 15px 0 0;
+}
+@media (max-width: 1200px) {
+  .pulse-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .pulse-header { align-items: flex-start; }
+  .pulse-controls { width: 100%; }
+  .pulse-record-value { text-align: left; }
+  .pulse-actions { width: 100%; }
+  .pulse-metric { padding: 12px; }
+}

@@ -507,3 +507,15 @@ export async function transcribeVoiceAudio(
     ...options,
   });
 }
+
+/** Retrieve authenticated, agent-scoped financial alerts. */
+export async function fetchPulse(token, windowDays = 14, options = {}) {
+  const query = new URLSearchParams({
+    window_days: String(windowDays),
+  });
+  return requestJson(`/api/pulse?${query}`, {
+    ...options,
+    token,
+    method: 'GET',
+  });
+}

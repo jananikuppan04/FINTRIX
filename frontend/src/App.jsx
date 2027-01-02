@@ -1,4 +1,5 @@
 import { AuraNavIcon } from './components/AuraNavIcon.jsx';
+import { PulsePanel } from './components/PulsePanel.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cancelListening, cancelRecording, stopSpeaking } from '@voice/index.js';
 import {
@@ -30,6 +31,7 @@ import { ScheduledTasksPanel } from './components/ScheduledTasksPanel.jsx';
 
 const NAV_TABS = [
   { id: 'assistant', label: 'Assistant' },
+  { id: 'pulse', label: 'Pulse' },
   { id: 'clients', label: 'Clients' },
   { id: 'sips', label: 'SIPs' },
   { id: 'insurance', label: 'Insurance' },
@@ -171,6 +173,7 @@ export default function App() {
   const [tasksError, setTasksError] = useState('');
 
   const [activeTab, setActiveTab] = useState('assistant');
+  const [initialDraftTopic, setInitialDraftTopic] = useState('sip');
   const [sips, setSips] = useState([]);
   const [sipsLoading, setSipsLoading] = useState(false);
   const [sipsError, setSipsError] = useState('');
@@ -951,7 +954,10 @@ export default function App() {
     }
   }
 
-  function handleSwitchTab(tabId) {
+  function handleSwitchTab(tabId, draftTopic = 'sip') {
+    if (tabId === 'drafts') {
+      setInitialDraftTopic(draftTopic);
+    }
     if (tabId !== 'assistant') {
       cancelListening();
       cancelRecording();
@@ -1165,6 +1171,25 @@ export default function App() {
         </div>
 
         <div className="main-stage">
+          {activeTab === 'pulse' && (
+            <PulsePanel
+              key={session.agent.agent_id}
+              token={session.accessToken}
+              agentId={session.agent.agent_id}
+              clients={clients}
+              previewMode={previewMode}
+              onUnauthorized={handleSignOut}
+              onOpenClient={(client) => {
+                handleSelectClient(client);
+                handleSwitchTab('clients');
+              }}
+              onOpenDraft={(client, topic) => {
+                handleSelectClient(client);
+                handleSwitchTab('drafts', topic);
+              }}
+            />
+          )}
+
           {activeTab === 'assistant' && (
             <ChatPanel
               selectedClient={selectedClient}
@@ -1241,6 +1266,7 @@ export default function App() {
 
           {activeTab === 'drafts' && (
             <MessageDraftPanel
+              initialTopic={initialDraftTopic}
               clients={clients}
               selectedClient={selectedClient}
               language={draftLanguage !== 'auto' ? draftLanguage : (responseLanguage !== 'auto' ? responseLanguage : 'en')}

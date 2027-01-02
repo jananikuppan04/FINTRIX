@@ -16,10 +16,15 @@ export function MessageDraftPanel({
   language,
   onSelectClient,
   onGenerateDraft,
+  initialTopic = 'sip',
 }) {
   const [clientId, setClientId] = useState(selectedClient?.client_id || clients[0]?.client_id || '');
   const [draftLanguage, setDraftLanguage] = useState(language || 'en');
-  const [topic, setTopic] = useState('sip');
+  const [topic, setTopic] = useState(() =>
+    TOPIC_OPTIONS.some((option) => option.value === initialTopic)
+      ? initialTopic
+      : 'sip'
+  );
   const [customNote, setCustomNote] = useState('');
 
   const [isGenerating, setIsGenerating] = useState(false);
