@@ -434,3 +434,104 @@ testPulseApi('fetchPulse handles expired authentication', async () => {
     (error) => error.status === 401
   );
 });
+
+
+import {
+  fetchCommitments as fetchLedgerForTest,
+  createCommitment as createLedgerForTest,
+  verifyCommitmentPayment as verifyLedgerForTest,
+} from './client.js';
+
+testPulseApi('fetchCommitments retrieves authenticated ledger', async () => {
+  const response = { agent_id: 'AG1', count: 0, commitments: [] };
+
+  const result = await fetchLedgerForTest('test-token', {
+    baseUrl: 'http://example.test',
+    fetchImpl: async (url, options) => {
+      pulseAssert.equal(url, 'http://example.test/api/commitments');
+      pulseAssert.equal(options.method, 'GET');
+      pulseAssert.equal(options.headers.Authorization, 'Bearer test-token');
+
+      return new Response(JSON.stringify(response), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+  });
+
+  pulseAssert.deepEqual(result, response);
+});
+
+testPulseApi('createCommitment forwards exact confirmed promise', async () => {
+  const payload = {
+    client_id: 'C002',
+    product_type: 'sip',
+    product_id: 'SIP002',
+    amount_paise: 300000,
+    due_date: '2027-01-12',
+    request_id: 'frontend-promise-001',
+    confirmed: true,
+  };
+
+  await createLedgerForTest('test-token', payload, {
+    baseUrl: 'http://example.test',
+    fetchImpl: async (url, options) => {
+      pulseAssert.equal(url, 'http://example.test/api/commitments');
+      pulseAssert.equal(options.method, 'POST');
+      pulseAssert.equal(options.headers.Authorization, 'Bearer test-token');
+      pulseAssert.deepEqual(JSON.parse(options.body), payload);
+
+      return new Response(JSON.stringify({ commitment: payload }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+  });
+});
+
+testPulseApi('verifyCommitmentPayment requires explicit proof payload', async () => {
+  const payload = {
+    payment_id: 'PAY-001',
+    confirmed: true,
+  };
+
+  await verifyLedgerForTest('test-token', 'PROM-001', payload, {
+    baseUrl: 'http://example.test',
+    fetchImpl: async (url, options) => {
+      pulseAssert.equal(
+        url,
+        'http://example.test/api/commitments/PROM-001/verify'
+      );
+      pulseAssert.equal(options.method, 'POST');
+      pulseAssert.equal(options.headers.Authorization, 'Bearer test-token');
+      pulseAssert.deepEqual(JSON.parse(options.body), payload);
+
+      return new Response(JSON.stringify({
+        commitment: { verification_state: 'verified' },
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+  });
+});
+
+testPulseApi('verifyCommitmentPayment preserves proof conflict errors', async () => {
+  await pulseAssert.rejects(
+    verifyLedgerForTest(
+      'test-token',
+      'PROM-001',
+      { payment_id: 'PAY-001', confirmed: true },
+      {
+        fetchImpl: async () => new Response(
+          JSON.stringify({ detail: 'Payment proof unavailable.' }),
+          {
+            status: 409,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        ),
+      }
+    ),
+    (error) => error.status === 409
+  );
+});

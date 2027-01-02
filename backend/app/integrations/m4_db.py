@@ -173,6 +173,21 @@ class M4RepositoryAdapter:
         validate_m4_interface(target)
         self._target = target
 
+    def _commitment_extension(self, method, **kwargs):
+        operation = getattr(self._target, method, None)
+        if not callable(operation):
+            raise M4IntegrationError("Commitment capability unavailable.")
+        return operation(**kwargs)
+
+    def list_payment_commitments(self, **kwargs):
+        return self._commitment_extension("list_payment_commitments", **kwargs)
+
+    def create_payment_commitment(self, **kwargs):
+        return self._commitment_extension("create_payment_commitment", **kwargs)
+
+    def confirm_payment_proof(self, **kwargs):
+        return self._commitment_extension("confirm_payment_proof", **kwargs)
+
     def health_check(self) -> bool:
         try:
             result = self._target.health_check()

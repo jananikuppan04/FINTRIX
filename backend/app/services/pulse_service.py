@@ -2,6 +2,7 @@
 
 from datetime import date
 
+from app.schemas.commitment import CommitmentItem
 from app.schemas.pulse import PulseAlert, PulseResponse, PulseSummary
 from app.services.client_service import ClientService
 from app.services.task_service import TaskService
@@ -13,6 +14,7 @@ def build_pulse(
     task_service: TaskService,
     today: date,
     window_days: int = 14,
+    commitments: list[CommitmentItem] | None = None,
 ) -> PulseResponse:
     clients = {
         client.client_id: client
@@ -135,9 +137,70 @@ def build_pulse(
             ],
         )
 
-    # Oldest overdue items first, then today's and future events.
+    # Commitment reviews use verified repository state.
+    # Review-required items are independent of the monitoring window.
+    for item in commitments or []:
+        client = clients.get(item.client_id)
+
+        if client is None or item.agent_id != agent_id:
+            continue
+
+        state = item.verification_state
+        days = (item.due_date - today).days
+
+        if state == "proof_invalidated":
+            title = "Payment proof invalidated"
+            description = "Previously linked payment evidence is no longer valid. Review required."
+            priority = "high"
+
+        elif state == "candidate_found":
+            title = "Payment evidence awaiting confirmation"
+            description = "A matching payment record is available. Agent confirmation is required."
+            priority = "high" if days <= 0 else "medium"
+
+        elif state == "overdue_review":
+            title = "Overdue commitment review"
+            description = "The promised date has passed without verified payment evidence."
+            priority = "high"
+
+        elif state == "awaiting_evidence" and days == 0:
+            title = "Payment promise due today"
+            description = "Review the commitment and available payment evidence."
+            priority = "high"
+
+        else:
+            continue
+
+        alerts.append(PulseAlert(
+            alert_id=f"commitment_review:{item.commitment_id}",
+            kind="commitment_review",
+            priority=priority,
+            client_id=client.client_id,
+            client_name=client.name,
+            town=client.town,
+            record_id=item.commitment_id,
+            title=title,
+            description=description,
+            due_date=item.due_date,
+            days_until_due=days,
+            amount_inr=item.amount_paise / 100,
+            messaging_consent=client.messaging_consent,
+            evidence=[
+                f"{item.commitment_id}.due_date",
+                f"{item.commitment_id}.amount_paise",
+                f"{item.commitment_id}.product_id",
+            ],
+        ))
+
+    priority_order = {"high": 0, "medium": 1, "low": 2}
+
     alerts.sort(
-        key=lambda a: (a.days_until_due, a.kind, a.record_id)
+        key=lambda a: (
+            priority_order[a.priority],
+            a.days_until_due,
+            a.kind,
+            a.record_id,
+        )
     )
 
     summary = PulseSummary(
@@ -164,12 +227,16 @@ def build_pulse(
             for a in alerts
         ),
         records_without_valid_date=invalid_dates,
+        commitment_reviews=sum(
+            a.kind == "commitment_review" for a in alerts
+        ),
     )
 
     return PulseResponse(
         agent_id=agent_id,
         as_of=today,
         window_days=window_days,
+        commitments_available=commitments is not None,
         summary=summary,
         alerts=alerts,
     )

@@ -283,3 +283,53 @@ ON followups(agent_id, scheduled_date);
 
 CREATE INDEX IF NOT EXISTS idx_interactions_client_date
 ON interactions(client_id, interaction_date);
+
+
+-- Promise-to-Proof: additive structured payment commitment metadata.
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_commitments_owner_unique
+ON commitments(commitment_id, client_id, agent_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_payment_client_unique
+ON payments(payment_id, client_id);
+
+CREATE TABLE IF NOT EXISTS payment_commitment_details (
+    commitment_id TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    sip_id TEXT,
+    policy_id TEXT,
+    amount_paise INTEGER NOT NULL
+        CHECK (typeof(amount_paise) = 'integer' AND amount_paise > 0),
+    confirmed_on TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    proof_payment_id TEXT UNIQUE,
+    proof_confirmed_at TEXT,
+
+    UNIQUE (agent_id, request_id),
+
+    CHECK (
+        (sip_id IS NOT NULL AND policy_id IS NULL) OR
+        (sip_id IS NULL AND policy_id IS NOT NULL)
+    ),
+
+    CHECK (
+        (proof_payment_id IS NULL AND proof_confirmed_at IS NULL) OR
+        (proof_payment_id IS NOT NULL AND proof_confirmed_at IS NOT NULL)
+    ),
+
+    FOREIGN KEY (commitment_id, client_id, agent_id)
+        REFERENCES commitments(commitment_id, client_id, agent_id),
+
+    FOREIGN KEY (sip_id, client_id)
+        REFERENCES sip_records(sip_id, client_id),
+
+    FOREIGN KEY (policy_id, client_id)
+        REFERENCES insurance_policies(policy_id, client_id),
+
+    FOREIGN KEY (proof_payment_id, client_id)
+        REFERENCES payments(payment_id, client_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_commitment_agent
+ON payment_commitment_details(agent_id);

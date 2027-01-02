@@ -519,3 +519,24 @@ export async function fetchPulse(token, windowDays = 14, options = {}) {
     method: 'GET',
   });
 }
+
+export async function fetchCommitments(token, options = {}) {
+  return requestJson('/api/commitments', {
+    ...options, token, method: 'GET',
+  });
+}
+
+export async function createCommitment(token, payload, options = {}) {
+  return requestJson('/api/commitments', {
+    ...options, token, body: payload, method: 'POST',
+  });
+}
+
+export async function verifyCommitmentPayment(
+  token, commitmentId, payload, options = {}
+) {
+  return requestJson(
+    `/api/commitments/${encodeURIComponent(commitmentId)}/verify`,
+    { ...options, token, body: payload, method: 'POST' }
+  );
+}

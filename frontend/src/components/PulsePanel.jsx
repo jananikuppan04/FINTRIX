@@ -8,12 +8,14 @@ const FILTERS = [
   ['sip_due', 'SIPs'],
   ['insurance_renewal', 'Insurance'],
   ['callback', 'Follow-ups'],
+  ['commitment_review', 'Commitments'],
 ];
 
 const KIND_LABELS = {
   sip_due: 'SIP instalment',
   insurance_renewal: 'Insurance renewal',
   callback: 'Client follow-up',
+  commitment_review: 'Commitment review',
 };
 
 const currency = new Intl.NumberFormat('en-IN', {
@@ -42,7 +44,7 @@ function dueLabel(days) {
 
 export function PulsePanel({
   token, agentId, clients, previewMode,
-  onUnauthorized, onOpenClient, onOpenDraft,
+  onUnauthorized, onOpenClient, onOpenDraft, onOpenLedger,
 }) {
   const [windowDays, setWindowDays] = useState(14);
   const [filter, setFilter] = useState('all');
@@ -105,7 +107,7 @@ export function PulsePanel({
             CLIENT MONITORING
           </div>
           <h1>FINTRIX Pulse</h1>
-          <p>Your upcoming financial events and pending follow-ups.</p>
+          <p>Upcoming financial events, follow-ups and payment commitment reviews.</p>
         </div>
         {!previewMode && (
           <div className="pulse-controls">
@@ -164,6 +166,10 @@ export function PulsePanel({
               ['Pending follow-ups',
                 summary.today_followups + summary.overdue_followups +
                 summary.upcoming_followups, 'callback'],
+              ['Commitment reviews',
+                snapshot.commitments_available
+                  ? summary.commitment_reviews
+                  : '—', 'commitment'],
             ].map(([label, count, style]) => (
               <div className={`pulse-metric ${style}`} key={label}>
                 <span>{label}</span>
@@ -171,6 +177,17 @@ export function PulsePanel({
               </div>
             ))}
           </div>
+
+          {!snapshot.commitments_available ? (
+            <p className="pulse-data-note" role="status">
+              Commitment reviews are currently unavailable.
+              Other financial alerts remain active.
+            </p>
+          ) : (
+            <p className="pulse-data-note">
+              Commitment reviews are included regardless of the selected date window.
+            </p>
+          )}
 
           <div className="pulse-feed-header">
             <h2>Action feed</h2>
@@ -203,7 +220,11 @@ export function PulsePanel({
 
           <div className="pulse-feed">
             {visibleAlerts.length === 0 && (
-              <div className="pulse-empty">No alerts match this filter.</div>
+              <div className="pulse-empty">
+                {filter === 'commitment_review' && !snapshot.commitments_available
+                  ? 'Commitment review data is unavailable.'
+                  : 'No alerts match this filter.'}
+              </div>
             )}
 
             {visibleAlerts.map((alert) => {
@@ -221,6 +242,7 @@ export function PulsePanel({
                       {alert.priority.toUpperCase()} PRIORITY
                     </span>
                     <span className="pulse-due">
+                      {alert.kind === 'commitment_review' ? 'Promise · ' : ''}
                       {dueLabel(alert.days_until_due)}
                     </span>
                   </div>
@@ -228,7 +250,9 @@ export function PulsePanel({
                   <div className="pulse-alert-body">
                     <div>
                       <span className="pulse-category">
-                        {KIND_LABELS[alert.kind]}
+                        {alert.kind === 'commitment_review'
+                          ? alert.title
+                          : KIND_LABELS[alert.kind]}
                       </span>
                       <h3>{alert.client_name}</h3>
                       <p>{alert.town || 'Location not recorded'} · {alert.client_id}</p>
@@ -273,7 +297,18 @@ export function PulsePanel({
                       >
                         Open client
                       </button>
-                      {alert.kind !== 'callback' && (
+                      {alert.kind === 'commitment_review' && (
+                        <button
+                          type="button"
+                          className="pulse-button primary"
+                          disabled={!client}
+                          onClick={() => onOpenLedger(client)}
+                        >
+                          Open Ledger
+                        </button>
+                      )}
+                      {(alert.kind === 'sip_due' ||
+                        alert.kind === 'insurance_renewal') && (
                         <button
                           type="button"
                           className="pulse-button primary"

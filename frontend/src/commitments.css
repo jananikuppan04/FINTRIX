@@ -1,0 +1,169 @@
+/* Promise-to-Proof — AURA ledger */
+
+.ledger-metrics { margin: 22px 0; }
+.ledger-form {
+  margin: 20px 0;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 18px;
+}
+.ledger-form h2 {
+  font-size: 18px;
+  margin: 0 0 18px;
+}
+.ledger-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.ledger-form-grid label {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.ledger-form-grid select,
+.ledger-form-grid input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border-radius: 10px;
+  padding: 11px;
+  font: inherit;
+}
+.ledger-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 15px 0;
+}
+.ledger-card {
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  background: var(--bg-subtle);
+  padding: 18px;
+  overflow-wrap: anywhere;
+}
+.ledger-card-top {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ledger-card-top code,
+.ledger-meta {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.ledger-status {
+  border-radius: 7px;
+  padding: 6px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--bg-neutral);
+  color: var(--text-secondary);
+}
+.ledger-status.verified,
+.ledger-notice {
+  color: var(--text-success, #245b49);
+  background: var(--bg-success, #dceee6);
+}
+.ledger-status.overdue_review,
+.ledger-status.proof_invalidated,
+.ledger-warning {
+  color: var(--text-warning, #865d1c);
+  background: var(--bg-warning, #fff0cf);
+}
+.ledger-status.candidate_found {
+  color: var(--text-info, #275f9b);
+  background: var(--bg-info, #e8f0fa);
+}
+.ledger-proof {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-card);
+  padding: 13px;
+  margin-top: 14px;
+  font-size: 13px;
+}
+.ledger-proof:not(.candidate) {
+  border-color: var(--border-success, #add3c2);
+}
+.ledger-proof p { color: var(--text-secondary); margin: 0; }
+.ledger-option {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.ledger-option small {
+  display: block;
+  margin-top: 5px;
+  color: var(--text-secondary);
+}
+.ledger-warning, .ledger-notice {
+  padding: 12px;
+  border-radius: 9px;
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 12px 0;
+}
+@media (max-width: 650px) {
+  .ledger-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Keep native selection controls compact and accessible. */
+.ledger-panel .ledger-check,
+.ledger-panel .ledger-option {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  justify-content: start;
+  cursor: pointer;
+}
+
+.ledger-panel .ledger-check > input[type="checkbox"],
+.ledger-panel .ledger-option > input[type="radio"] {
+  appearance: auto;
+  -webkit-appearance: auto;
+  width: 18px;
+  min-width: 18px;
+  max-width: 18px;
+  height: 18px;
+  min-height: 18px;
+  max-height: 18px;
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+  accent-color: #c9aa70;
+  cursor: pointer;
+}
+
+.ledger-panel .ledger-check > input:focus-visible,
+.ledger-panel .ledger-option > input:focus-visible {
+  outline: 2px solid #c9aa70;
+  outline-offset: 4px;
+}
+
+.ledger-panel input:disabled {
+  cursor: not-allowed;
+}
+
+.ledger-panel .ledger-option:has(input:checked) {
+  border-color: #c9aa70;
+}

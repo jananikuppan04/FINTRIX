@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 class PulseAlert(BaseModel):
     alert_id: str
-    kind: Literal["sip_due", "insurance_renewal", "callback"]
+    kind: Literal["sip_due", "insurance_renewal", "callback", "commitment_review"]
     priority: Literal["high", "medium", "low"]
     client_id: str
     client_name: str
@@ -31,11 +31,13 @@ class PulseSummary(BaseModel):
     overdue_followups: int = 0
     upcoming_followups: int = 0
     records_without_valid_date: int = 0
+    commitment_reviews: int = 0
 
 
 class PulseResponse(BaseModel):
     agent_id: str
     as_of: date
     window_days: int
+    commitments_available: bool = False
     summary: PulseSummary
     alerts: list[PulseAlert] = Field(default_factory=list)

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .connection import DEFAULT_DB_PATH, get_connection, initialize_database
+from .payment_commitments import PaymentCommitmentMixin
 from .multilingual import normalize_search_name, normalize_search_town
 from .seed import is_production_env, seed_database
 
@@ -69,7 +70,7 @@ def _paise_to_rupees(paise: Optional[int]) -> Optional[int | float]:
     return float(Decimal(paise) / Decimal(100))
 
 
-class SQLiteM4Repository:
+class SQLiteM4Repository(PaymentCommitmentMixin):
     """Agent-scoped SQLite repository wrapping M4 schema, queries, and seeding."""
 
     def __init__(

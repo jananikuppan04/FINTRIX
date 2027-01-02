@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.routes import ask, auth, clients, health, history, insurance, messages, sip, tasks, voice
 from app.api.routes import pulse
+from app.api.routes import commitments
 from app.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import get_logger
@@ -156,6 +157,7 @@ def create_app(
     app.include_router(history.router, prefix="/api")
     app.include_router(voice.router, prefix="/api")
     app.include_router(pulse.router, prefix="/api")
+    app.include_router(commitments.router, prefix="/api")
 
     return app
 

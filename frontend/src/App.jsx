@@ -1,5 +1,6 @@
 import { AuraNavIcon } from './components/AuraNavIcon.jsx';
 import { PulsePanel } from './components/PulsePanel.jsx';
+import { CommitmentPanel } from './components/CommitmentPanel.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cancelListening, cancelRecording, stopSpeaking } from '@voice/index.js';
 import {
@@ -32,6 +33,7 @@ import { ScheduledTasksPanel } from './components/ScheduledTasksPanel.jsx';
 const NAV_TABS = [
   { id: 'assistant', label: 'Assistant' },
   { id: 'pulse', label: 'Pulse' },
+  { id: 'ledger', label: 'Ledger' },
   { id: 'clients', label: 'Clients' },
   { id: 'sips', label: 'SIPs' },
   { id: 'insurance', label: 'Insurance' },
@@ -1171,6 +1173,19 @@ export default function App() {
         </div>
 
         <div className="main-stage">
+          {activeTab === 'ledger' && (
+            <CommitmentPanel
+              key={session.agent.agent_id}
+              token={session.accessToken}
+              agentId={session.agent.agent_id}
+              clients={clients}
+              selectedClient={selectedClient}
+              previewMode={previewMode}
+              onSelectClient={handleSelectClient}
+              onUnauthorized={handleSignOut}
+            />
+          )}
+
           {activeTab === 'pulse' && (
             <PulsePanel
               key={session.agent.agent_id}
@@ -1182,6 +1197,10 @@ export default function App() {
               onOpenClient={(client) => {
                 handleSelectClient(client);
                 handleSwitchTab('clients');
+              }}
+              onOpenLedger={(client) => {
+                handleSelectClient(client);
+                handleSwitchTab('ledger');
               }}
               onOpenDraft={(client, topic) => {
                 handleSelectClient(client);
