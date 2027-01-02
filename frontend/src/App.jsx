@@ -16,6 +16,7 @@ import {
   fetchTasks,
   generateMessageDraft,
   loginAgent,
+  previewCommitment,
   transcribeVoiceAudio,
   updateClient,
   updateTask,
@@ -175,6 +176,7 @@ export default function App() {
   const [tasksError, setTasksError] = useState('');
 
   const [activeTab, setActiveTab] = useState('assistant');
+  const [ledgerPrefill, setLedgerPrefill] = useState(null);
   const [initialDraftTopic, setInitialDraftTopic] = useState('sip');
   const [sips, setSips] = useState([]);
   const [sipsLoading, setSipsLoading] = useState(false);
@@ -272,6 +274,7 @@ export default function App() {
     setClients([]);
     setSelectedClientId(null);
     setActiveTab('assistant');
+    setLedgerPrefill(null);
     setTasks([]);
     setTasksError('');
     setSips([]);
@@ -600,6 +603,7 @@ export default function App() {
     cancelRecording();
     contextVersionRef.current += 1;
     setSelectedClientId(nextId);
+    setLedgerPrefill(null);
     setMessages([]);
     setAskError('');
     setAskLoading(false);
@@ -956,7 +960,60 @@ export default function App() {
     }
   }
 
+  async function handlePreparePromise(text) {
+    if (!session || previewMode) {
+      throw new Error('Sign in with an agent account to prepare a payment promise.');
+    }
+
+    const result = await previewCommitment(session.accessToken, text);
+
+    if (
+      result?.agent_id !== session.agent.agent_id ||
+      !['ready', 'clarify'].includes(result?.decision)
+    ) {
+      throw new Error('Invalid payment promise preview.');
+    }
+
+    if (result.decision === 'ready') {
+      const draft = result.draft;
+
+      if (
+        !draft || draft.confirmed !== false ||
+        !clients.some((client) => client.client_id === draft.client_id)
+      ) {
+        throw new Error('The preview does not match an assigned client.');
+      }
+
+      if (selectedClientId && selectedClientId !== draft.client_id) {
+        throw new Error(
+          'The spoken client differs from the selected client. Clear the selection or correct the transcript.'
+        );
+      }
+    }
+
+    return result;
+  }
+
+  function handleOpenPromiseInLedger(draft) {
+    if (!session || previewMode || draft?.confirmed !== false) {
+      throw new Error('Prepare a valid promise preview first.');
+    }
+
+    const client = clients.find(
+      (item) => item.client_id === draft.client_id
+    );
+
+    if (!client || (selectedClientId && selectedClientId !== client.client_id)) {
+      throw new Error('Client selection no longer matches the promise.');
+    }
+
+    handleSelectClient(client);
+    handleSwitchTab('ledger');
+    setLedgerPrefill(draft);
+  }
+
   function handleSwitchTab(tabId, draftTopic = 'sip') {
+    setLedgerPrefill(null);
     if (tabId === 'drafts') {
       setInitialDraftTopic(draftTopic);
     }
@@ -1183,6 +1240,8 @@ export default function App() {
               previewMode={previewMode}
               onSelectClient={handleSelectClient}
               onUnauthorized={handleSignOut}
+              initialDraft={ledgerPrefill}
+              onConsumeDraft={() => setLedgerPrefill(null)}
             />
           )}
 
@@ -1220,6 +1279,9 @@ export default function App() {
               onResponseLanguageChange={handleResponseLanguageChange}
               onDraftLanguageChange={handleDraftLanguageChange}
               onSubmitQuestion={handleSubmitQuestion}
+              onPreparePromise={handlePreparePromise}
+              onOpenPromiseInLedger={handleOpenPromiseInLedger}
+              onPromiseUnauthorized={handleSignOut}
               onClarificationChoice={handleClarificationChoice}
               onTranscribeAudio={handleTranscribeAudio}
               onConfirmCallback={handleConfirmCallback}

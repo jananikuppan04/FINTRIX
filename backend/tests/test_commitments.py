@@ -390,3 +390,294 @@ def test_pulse_survives_unavailable_commitment_repository(promise_client):
         assert result["alerts"] == baseline.json()["alerts"]
     finally:
         client.app.dependency_overrides.pop(get_commitment_service, None)
+
+
+def test_voice_promise_preview_english_and_code_mixed(promise_client):
+    client, _ = promise_client
+    headers = auth_headers(client, "ag1", "ag1-test-password")
+
+    due = date.today() + timedelta(days=10)
+    named_date = due.strftime("%d %B %Y")
+
+    examples = [
+        f"Ravi Kumar Warangal will pay ₹3000 SIP on {due.isoformat()}",
+        f"C002 SIP002 3,000 rupees {named_date} payment pannuvaaru",
+        f"C002 SIP002 promised ₹3000 on {due.strftime('%B %d')}th {due.year}",
+    ]
+
+    for text in examples:
+        response = client.post(
+            "/api/commitments/preview",
+            headers=headers,
+            json={"text": text},
+        )
+
+        assert response.status_code == 200, response.text
+
+        result = response.json()
+
+        assert result["decision"] == "ready", result
+        assert result["draft"]["client_id"] == "C002"
+        assert result["draft"]["product_id"] == "SIP002"
+        assert result["draft"]["amount_paise"] == 300000
+        assert result["draft"]["due_date"] == due.isoformat()
+        assert result["draft"]["confirmed"] is False
+
+
+def test_voice_promise_preview_insurance(promise_client):
+    client, _ = promise_client
+    headers = auth_headers(client, "ag1", "ag1-test-password")
+
+    due = (date.today() + timedelta(days=5)).isoformat()
+
+    response = client.post(
+        "/api/commitments/preview",
+        headers=headers,
+        json={
+            "text": (
+                "Fatima Medchal promised insurance premium "
+                f"of ₹12,000 on {due}"
+            )
+        },
+    )
+
+    assert response.status_code == 200, response.text
+
+    result = response.json()
+    assert result["decision"] == "ready", result
+    assert result["draft"]["client_id"] == "C003"
+    assert result["draft"]["product_id"] == "POL003"
+    assert result["draft"]["amount_paise"] == 1200000
+
+
+def test_voice_promise_duplicate_name_requires_clarification(promise_client):
+    client, _ = promise_client
+    headers = auth_headers(client, "ag1", "ag1-test-password")
+
+    due = (date.today() + timedelta(days=10)).isoformat()
+
+    response = client.post(
+        "/api/commitments/preview",
+        headers=headers,
+        json={"text": f"Ravi Kumar will pay ₹3000 SIP on {due}"},
+    )
+
+    assert response.status_code == 200
+
+    result = response.json()
+
+    assert result["decision"] == "clarify"
+    assert result["draft"] is None
+
+    ids = {
+        item["client_id"] for item in result["client_options"]
+    }
+
+    assert {"C001", "C002"}.issubset(ids)
+
+
+def test_voice_promise_invalid_statements_fail_closed(promise_client):
+    client, _ = promise_client
+    headers = auth_headers(client, "ag1", "ag1-test-password")
+
+    due = (date.today() + timedelta(days=10)).isoformat()
+    past = (date.today() - timedelta(days=1)).isoformat()
+
+    invalid = [
+        f"C002 SIP002 promised ₹5000 on {due}",
+        f"C002 SIP001 promised ₹3000 on {due}",
+        f"C002 SIP002 promised ₹3000 or ₹5000 on {due}",
+        f"C002 SIP002 promised ₹3000 on {past}",
+        f"C002 SIP002 promised ₹3000 on 2027-02-30",
+        "C002 SIP002 promised ₹3000",
+        f"C002 SIP002 promised three thousand rupees on {due}",
+        f"C002 SIP002 promised ₹-3000 on {due}",
+        f"C002 SIP002 promised −3000 rupees on {due}",
+        f"C002 SIP002 maybe will pay ₹3000 on {due}",
+        f"C002 SIP002 will not pay ₹3000 on {due}",
+        f"C002 SIP002 will pay ₹3000 on {due}?",
+        f"C002 SIP002 promised ₹3000 and 500 on {due}",
+        f"C002 SIP002 promised ₹3000 on {due} tomorrow",
+        f"Ravi Kumar Warangal and Fatima will pay ₹3000 SIP on {due}",
+    ]
+
+    for text in invalid:
+        response = client.post(
+            "/api/commitments/preview",
+            headers=headers,
+            json={"text": text},
+        )
+
+        assert response.status_code == 200, response.text
+        result = response.json()
+
+        assert result["decision"] == "clarify", (text, result)
+        assert result["draft"] is None
+
+
+def test_voice_promise_preview_authentication_and_isolation(promise_client):
+    client, _ = promise_client
+
+    due = (date.today() + timedelta(days=10)).isoformat()
+
+    body = {
+        "text": f"C002 SIP002 will pay ₹3000 on {due}"
+    }
+
+    assert client.post(
+        "/api/commitments/preview", json=body
+    ).status_code == 401
+
+    ag2 = auth_headers(client, "ag2", "ag2-test-password")
+
+    response = client.post(
+        "/api/commitments/preview", headers=ag2, json=body
+    )
+
+    assert response.status_code == 200
+
+    result = response.json()
+
+    assert result["decision"] == "clarify"
+    assert result["draft"] is None
+    assert result["client_options"] == []
+
+    ag1 = auth_headers(client, "ag1", "ag1-test-password")
+
+    assert client.post(
+        "/api/commitments/preview",
+        headers=ag1,
+        json={**body, "confirmed": True},
+    ).status_code == 422
+
+
+def test_voice_promise_preview_does_not_create_records(promise_client):
+    client, db_path = promise_client
+    headers = auth_headers(client, "ag1", "ag1-test-password")
+
+    tables = (
+        "clients",
+        "commitments",
+        "payment_commitment_details",
+        "payments",
+        "followups",
+        "messages",
+    )
+
+    def snapshot():
+        with closing(get_connection(str(db_path))) as conn:
+            return {
+                table: [
+                    tuple(row)
+                    for row in conn.execute(
+                        f"SELECT * FROM {table} ORDER BY rowid"
+                    ).fetchall()
+                ]
+                for table in tables
+            }
+
+    before = snapshot()
+
+    for _ in range(3):
+        response = client.post(
+            "/api/commitments/preview",
+            headers=headers,
+            json={"text": "C002 SIP002 will pay ₹3000 tomorrow"},
+        )
+
+        assert response.status_code == 200, response.text
+
+        result = response.json()
+
+        assert result["decision"] == "ready", result
+        assert result["draft"]["confirmed"] is False
+
+    assert snapshot() == before
+
+
+def test_voice_preview_to_confirmed_ledger(promise_client):
+    client, _ = promise_client
+    headers = auth_headers(client, "ag1", "ag1-test-password")
+
+    preview = client.post(
+        "/api/commitments/preview",
+        headers=headers,
+        json={
+            "text": "C002 SIP002 promised 3000 rupees tomorrow"
+        },
+    )
+
+    assert preview.status_code == 200, preview.text
+
+    result = preview.json()
+    assert result["decision"] == "ready"
+
+    draft = result["draft"]
+
+    listed = client.get("/api/commitments", headers=headers)
+    assert listed.json()["count"] == 0
+
+    body = {
+        "client_id": draft["client_id"],
+        "product_type": draft["product_type"],
+        "product_id": draft["product_id"],
+        "amount_paise": draft["amount_paise"],
+        "due_date": draft["due_date"],
+        "request_id": "voice-confirmation-001",
+        "confirmed": False,
+    }
+
+    rejected = client.post(
+        "/api/commitments", headers=headers, json=body
+    )
+
+    assert rejected.status_code == 422
+
+    body["confirmed"] = True
+
+    saved = client.post(
+        "/api/commitments", headers=headers, json=body
+    )
+
+    assert saved.status_code == 200, saved.text
+
+    item = saved.json()["commitment"]
+
+    assert item["client_id"] == "C002"
+    assert item["product_id"] == "SIP002"
+    assert item["amount_paise"] == 300000
+    assert item["due_date"] == draft["due_date"]
+    assert item["verification_state"] == "awaiting_evidence"
+
+    replay = client.post(
+        "/api/commitments", headers=headers, json=body
+    )
+
+    assert replay.status_code == 200
+    assert replay.json()["duplicate_prevented"] is True
+
+    assert client.get(
+        "/api/commitments", headers=headers
+    ).json()["count"] == 1
+
+
+def test_voice_preview_discloses_inferred_year(promise_client):
+    client, _ = promise_client
+    headers = auth_headers(client, "ag1", "ag1-test-password")
+
+    today = date.today()
+
+    response = client.post(
+        "/api/commitments/preview",
+        headers=headers,
+        json={
+            "text": f"C002 SIP002 promised ₹3000 on {today.strftime('%d %B')}"
+        },
+    )
+
+    assert response.status_code == 200, response.text
+
+    result = response.json()
+    assert result["decision"] == "ready", result
+    assert result["draft"]["due_date"] == today.isoformat()
+    assert any(str(today.year) in note for note in result["notes"])

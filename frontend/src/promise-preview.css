@@ -1,0 +1,77 @@
+
+.promise-preview {
+  border-top: 1px solid var(--border);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+
+.promise-preview-actions,
+.promise-result-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.promise-preview-actions > span {
+  flex: 1 1 200px;
+}
+
+.promise-result {
+  display: grid;
+  gap: 12px;
+  padding: 15px;
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+
+.promise-result p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.promise-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.promise-fields > div,
+.promise-option {
+  border: 1px solid var(--border);
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--bg-card);
+}
+
+.promise-fields dt {
+  color: var(--text-secondary);
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.promise-fields dd {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.promise-error {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  color: var(--text-warning, #a87424);
+  background: var(--bg-warning);
+}
+
+@media (max-width: 550px) {
+  .promise-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

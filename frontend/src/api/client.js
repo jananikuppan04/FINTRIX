@@ -540,3 +540,13 @@ export async function verifyCommitmentPayment(
     { ...options, token, body: payload, method: 'POST' }
   );
 }
+
+
+export async function previewCommitment(token, text, options = {}) {
+  return requestJson('/api/commitments/preview', {
+    ...options,
+    token,
+    method: 'POST',
+    body: { text },
+  });
+}

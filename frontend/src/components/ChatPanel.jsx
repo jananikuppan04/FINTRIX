@@ -13,6 +13,7 @@ import {
   stopSpeaking,
 } from '@voice/index.js';
 import { EvidenceCapsule } from './EvidenceCapsule.jsx';
+import { PromisePreviewPanel } from './PromisePreviewPanel.jsx';
 import { CopyIcon, DecisionIcon, MicIcon, VolumeIcon } from './Icons.jsx';
 
 export const LANGUAGE_OPTIONS = [
@@ -41,6 +42,9 @@ export function ChatPanel({
   onResponseLanguageChange,
   onDraftLanguageChange,
   onSubmitQuestion,
+  onPreparePromise,
+  onOpenPromiseInLedger,
+  onPromiseUnauthorized,
   onClarificationChoice,
   onTranscribeAudio,
   onConfirmCallback,
@@ -607,6 +611,20 @@ export function ChatPanel({
               {isSubmitting ? 'Sending...' : 'Send Question'}
             </button>
           </div>
+
+          {!isPreviewMode && onPreparePromise && (
+            <PromisePreviewPanel
+              text={questionText}
+              clientId={selectedClient?.client_id || null}
+              disabled={
+                isSubmitting || isListening ||
+                isRecordingAudio || isTranscribingAudio
+              }
+              onPrepare={onPreparePromise}
+              onOpenLedger={onOpenPromiseInLedger}
+              onUnauthorized={onPromiseUnauthorized}
+            />
+          )}
         </form>
       </div>
 

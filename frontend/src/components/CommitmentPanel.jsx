@@ -178,6 +178,7 @@ function CommitmentCard({ item, busy, onVerify }) {
 export function CommitmentPanel({
   token, agentId, clients, selectedClient,
   previewMode, onSelectClient, onUnauthorized,
+  initialDraft, onConsumeDraft,
 }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -208,7 +209,41 @@ export function CommitmentPanel({
     setDueDate('');
     setConfirmed(false);
     requestRef.current = null;
+    setNotice('');
+    setActionError('');
   }, [clientId]);
+
+  useEffect(() => {
+    if (!initialDraft) return;
+
+    const importedProduct = getProducts(client).find((item) =>
+      item.type === initialDraft.product_type &&
+      item.id === initialDraft.product_id &&
+      item.amountPaise === initialDraft.amount_paise
+    );
+
+    setConfirmed(false);
+    requestRef.current = null;
+
+    if (
+      initialDraft.client_id !== clientId ||
+      initialDraft.confirmed !== false ||
+      !importedProduct ||
+      !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(initialDraft.due_date)
+    ) {
+      setActionError(
+        'The imported promise no longer matches available client records. Prepare a new preview.'
+      );
+    } else {
+      setProductKey(importedProduct.key);
+      setDueDate(initialDraft.due_date);
+      setNotice(
+        'Promise imported from the transcript. Review the exact details and confirm before saving.'
+      );
+    }
+
+    onConsumeDraft?.();
+  }, [initialDraft, clientId, client, onConsumeDraft]);
 
   useEffect(() => {
     if (previewMode || !token) return;

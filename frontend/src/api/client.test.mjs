@@ -535,3 +535,61 @@ testPulseApi('verifyCommitmentPayment preserves proof conflict errors', async ()
     (error) => error.status === 409
   );
 });
+
+
+import {
+  previewCommitment as previewVoicePromiseForTest,
+} from './client.js';
+
+testPulseApi('previewCommitment sends transcript without confirmation', async () => {
+  const text = 'C002 SIP002 promised 3000 rupees tomorrow';
+  const response = {
+    agent_id: 'AG1',
+    decision: 'ready',
+    draft: {
+      client_id: 'C002',
+      product_id: 'SIP002',
+      amount_paise: 300000,
+      confirmed: false,
+    },
+  };
+
+  const result = await previewVoicePromiseForTest('test-token', text, {
+    baseUrl: 'http://example.test',
+    fetchImpl: async (url, options) => {
+      pulseAssert.equal(
+        url,
+        'http://example.test/api/commitments/preview'
+      );
+      pulseAssert.equal(options.method, 'POST');
+      pulseAssert.equal(
+        options.headers.Authorization,
+        'Bearer test-token'
+      );
+      pulseAssert.deepEqual(JSON.parse(options.body), { text });
+
+      return new Response(JSON.stringify(response), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+  });
+
+  pulseAssert.deepEqual(result, response);
+  pulseAssert.equal(result.draft.confirmed, false);
+});
+
+testPulseApi('previewCommitment preserves authentication errors', async () => {
+  await pulseAssert.rejects(
+    previewVoicePromiseForTest('expired-token', 'A payment promise', {
+      fetchImpl: async () => new Response(
+        JSON.stringify({ detail: 'Authentication required.' }),
+        {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      ),
+    }),
+    (error) => error.status === 401
+  );
+});

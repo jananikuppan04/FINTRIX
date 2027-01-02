@@ -1,10 +1,13 @@
 """Authenticated commitment and payment verification endpoints."""
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, Path
 
 from app.api.dependencies import (
     AuthenticatedAgent,
     get_db_repo,
+    get_client_service,
     require_agent_roles,
 )
 from app.integrations.m4_db import M4DatabaseProtocol
@@ -15,6 +18,12 @@ from app.schemas.commitment import (
     VerifyPaymentRequest,
 )
 from app.services.commitment_service import CommitmentService
+from app.services.client_service import ClientService
+from app.schemas.commitment_preview import (
+    CommitmentPreviewRequest,
+    CommitmentPreviewResponse,
+)
+from app.services.commitment_preview_service import preview_commitment
 
 
 router = APIRouter(tags=["Promise-to-Proof"])
@@ -55,3 +64,20 @@ def verify_commitment_payment(
     service: CommitmentService = Depends(get_commitment_service),
 ):
     return service.verify_payment(current_agent.agent_id, commitment_id, payload)
+
+
+@router.post(
+    "/commitments/preview",
+    response_model=CommitmentPreviewResponse,
+)
+def preview_payment_commitment(
+    payload: CommitmentPreviewRequest,
+    current_agent: AuthenticatedAgent = Depends(_agent_role_dep),
+    client_service: ClientService = Depends(get_client_service),
+):
+    return preview_commitment(
+        agent_id=current_agent.agent_id,
+        payload=payload,
+        client_service=client_service,
+        today=date.today(),
+    )
